@@ -1,0 +1,6 @@
+{
+  "name": "JurisControle — Gestão Jurídica e Honorários",
+  "description": "Aplicativo responsivo para PC e celular voltado ao meio jurídico: cadastro de clientes (CPF, endereço), processos com link automático, honorários, sinal, parcelas com alertas de vencimento e exemplos de código para Supabase, Git e Vercel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

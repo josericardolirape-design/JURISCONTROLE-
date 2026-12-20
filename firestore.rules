@@ -1,0 +1,335 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && ownerId == request.auth.uid;
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() <= 10 && val.matches('^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidStrictDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidProcessUrl(val) {
+      return val is string && val.size() <= 500 && val.matches('^$|^https?://.+$');
+    }
+
+    function isValidCauseType(val) {
+      return val is string && val in [
+        'Cível',
+        'Trabalhista',
+        'Família',
+        'Previdenciário',
+        'Tributário',
+        'Criminal',
+        'Consumidor',
+        'Imobiliário',
+        'Empresarial',
+        'Outro'
+      ];
+    }
+
+    function isValidCaseStatus(val) {
+      return val is string && val in [
+        'Em andamento',
+        'Aguardando audiência',
+        'Sentença',
+        'Recurso',
+        'Encerrado'
+      ];
+    }
+
+    function isValidMoney(val) {
+      return val is number && val >= 0 && val <= 1000000000;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidLegalCase(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'clientName',
+        'clientCpf',
+        'clientAddress',
+        'clientPhone',
+        'causeType',
+        'processNumber',
+        'courtCode',
+        'processUrl',
+        'caseValue',
+        'feeTotal',
+        'downPayment',
+        'downPaymentDate',
+        'downPaymentPaid',
+        'installmentCount',
+        'status',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId',
+        'clientName',
+        'clientCpf',
+        'clientAddress',
+        'clientPhone',
+        'causeType',
+        'processNumber',
+        'courtCode',
+        'processUrl',
+        'caseValue',
+        'feeTotal',
+        'downPayment',
+        'downPaymentDate',
+        'downPaymentPaid',
+        'installmentCount',
+        'status',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+      data.clientCpf is string && data.clientCpf.size() == 14 && data.clientCpf.matches('^[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2}$') &&
+      data.clientAddress is string && data.clientAddress.size() >= 5 && data.clientAddress.size() <= 260 &&
+      data.clientPhone is string && data.clientPhone.size() <= 30 &&
+      isValidCauseType(data.causeType) &&
+      data.processNumber is string && data.processNumber.size() <= 30 &&
+      data.courtCode is string && data.courtCode.size() <= 20 &&
+      isValidProcessUrl(data.processUrl) &&
+      isValidMoney(data.caseValue) &&
+      isValidMoney(data.feeTotal) &&
+      isValidMoney(data.downPayment) &&
+      isValidDateString(data.downPaymentDate) &&
+      data.downPaymentPaid is bool &&
+      data.installmentCount is number && data.installmentCount >= 0 && data.installmentCount <= 60 &&
+      isValidCaseStatus(data.status) &&
+      data.notes is string && data.notes.size() <= 1000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidInstallment(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'caseId',
+        'clientName',
+        'processNumber',
+        'label',
+        'kind',
+        'number',
+        'amount',
+        'dueDate',
+        'paid',
+        'paidAt',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId',
+        'caseId',
+        'clientName',
+        'processNumber',
+        'label',
+        'kind',
+        'number',
+        'amount',
+        'dueDate',
+        'paid',
+        'paidAt',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      isValidId(data.caseId) &&
+      data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+      data.processNumber is string && data.processNumber.size() <= 30 &&
+      data.label is string && data.label.size() >= 1 && data.label.size() <= 40 &&
+      data.kind is string && data.kind in ['sinal', 'parcela'] &&
+      data.number is number && data.number >= 0 && data.number <= 60 &&
+      isValidMoney(data.amount) &&
+      isValidStrictDateString(data.dueDate) &&
+      data.paid is bool &&
+      isValidDateString(data.paidAt) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserPreference(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'officeName',
+        'oabNumber',
+        'alertDaysAhead',
+        'defaultCourt',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId',
+        'officeName',
+        'oabNumber',
+        'alertDaysAhead',
+        'defaultCourt',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      data.officeName is string && data.officeName.size() <= 120 &&
+      data.oabNumber is string && data.oabNumber.size() <= 40 &&
+      data.alertDaysAhead is number && data.alertDaysAhead >= 1 && data.alertDaysAhead <= 60 &&
+      data.defaultCourt is string && data.defaultCourt.size() <= 20 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /cases/{caseId} (Contains PII — strictly owner-only) ---
+    match /cases/{caseId} {
+      allow get: if isSignedIn() && isValidId(caseId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(caseId) &&
+        isValidLegalCase(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(caseId) &&
+        isValidLegalCase(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        existing().status != 'Encerrado' &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientName',
+            'clientCpf',
+            'clientAddress',
+            'clientPhone',
+            'causeType',
+            'processNumber',
+            'courtCode',
+            'processUrl',
+            'caseValue',
+            'feeTotal',
+            'downPayment',
+            'downPaymentDate',
+            'downPaymentPaid',
+            'installmentCount',
+            'status',
+            'notes',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'downPaymentPaid',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isSignedIn() && isValidId(caseId) && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /installments/{installmentId} (Relational sync via getAfter) ---
+    match /installments/{installmentId} {
+      allow get: if isSignedIn() && isValidId(installmentId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(installmentId) &&
+        isValidInstallment(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/cases/$(incoming().caseId)) &&
+        getAfter(/databases/$(database)/documents/cases/$(incoming().caseId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+        isValidId(installmentId) &&
+        isValidInstallment(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().caseId == existing().caseId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'paid',
+            'paidAt',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'amount',
+            'dueDate',
+            'label',
+            'clientName',
+            'processNumber',
+            'paid',
+            'paidAt',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isSignedIn() && isValidId(installmentId) && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /users/{userId} (Private lawyer preferences — no list) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserPreference(incoming()) &&
+        incoming().ownerId == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserPreference(incoming()) &&
+        existing().ownerId == userId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'officeName',
+          'oabNumber',
+          'alertDaysAhead',
+          'defaultCourt',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+  }
+}

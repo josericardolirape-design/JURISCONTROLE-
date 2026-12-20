@@ -1,0 +1,185 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #ffffff;
+    color: #0f172a;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #ffffff;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Botões arredondados com leve profundidade 3D (discreto no PC, tátil no celular) */
+.btn-primary-3d {
+  border-radius: 0.75rem;
+  background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  color: #ffffff;
+  box-shadow:
+    0 2px 0 0 #1e40af,
+    0 4px 10px -2px rgba(29, 78, 216, 0.28);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 140ms ease;
+}
+
+.btn-primary-3d:hover:not(:disabled) {
+  filter: brightness(1.04);
+}
+
+.btn-primary-3d:active:not(:disabled) {
+  transform: translateY(1.5px);
+  box-shadow:
+    0 0.5px 0 0 #1e40af,
+    0 2px 4px -1px rgba(29, 78, 216, 0.24);
+}
+
+.btn-primary-3d:disabled {
+  opacity: 0.55;
+  box-shadow: none;
+}
+
+.btn-soft-3d {
+  border-radius: 0.75rem;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  color: #0f172a;
+  border: 1px solid #e2e8f0;
+  box-shadow:
+    0 2px 0 0 rgba(15, 23, 42, 0.06),
+    0 2px 6px -2px rgba(15, 23, 42, 0.06);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms ease;
+}
+
+.btn-soft-3d:hover:not(:disabled) {
+  border-color: #cbd5e1;
+}
+
+.btn-soft-3d:active:not(:disabled) {
+  transform: translateY(1.5px);
+  box-shadow:
+    0 0.5px 0 0 rgba(15, 23, 42, 0.05),
+    0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.btn-emerald-3d {
+  border-radius: 0.75rem;
+  background: linear-gradient(180deg, #059669 0%, #047857 100%);
+  color: #ffffff;
+  box-shadow:
+    0 2px 0 0 #065f46,
+    0 4px 10px -2px rgba(4, 120, 87, 0.24);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 140ms ease;
+}
+
+.btn-emerald-3d:hover:not(:disabled) {
+  filter: brightness(1.04);
+}
+
+.btn-emerald-3d:active:not(:disabled) {
+  transform: translateY(1.5px);
+  box-shadow:
+    0 0.5px 0 0 #065f46,
+    0 2px 4px -1px rgba(4, 120, 87, 0.2);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.42);
+}
+
+/* Safe-area padding for mobile devices with home indicator */
+.safe-bottom {
+  padding-bottom: max(0.45rem, env(safe-area-inset-bottom));
+}
+
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-main-container {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .print-card {
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+
+  body.printing-dossier .app-shell-content {
+    display: none !important;
+  }
+
+  body.printing-dossier .dossier-modal-overlay {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    display: block !important;
+  }
+
+  body.printing-dossier .dossier-modal-panel {
+    max-width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+}

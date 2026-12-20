@@ -1,0 +1,577 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import {
+  BellRing,
+  Camera,
+  Code2,
+  FolderOpen,
+  LayoutDashboard,
+  LogOut,
+  Plus,
+  Scale,
+  Settings,
+} from 'lucide-react';
+import { AlertsView } from './components/AlertsView';
+import { CaseDetailModal } from './components/CaseDetailModal';
+import { CaseFormView } from './components/CaseFormView';
+import { CasesView } from './components/CasesView';
+import { DashboardView } from './components/DashboardView';
+import { DocumentScannerModal } from './components/DocumentScannerModal';
+import { LoginView } from './components/LoginView';
+import { SettingsView } from './components/SettingsView';
+import { SupabaseGuideView } from './components/SupabaseGuideView';
+import { auth } from './lib/firebase';
+import { classifyAlert } from './lib/legalUtils';
+import {
+  createCaseWithInstallments,
+  deleteCaseWithInstallments,
+  fetchAllLegalData,
+  saveUserPreferences,
+  seedExampleCases,
+  toggleInstallmentPaid,
+  updateCaseDetails,
+} from './services/legalStore';
+import type {
+  AppView,
+  CaseFormDraft,
+  Installment,
+  LegalCase,
+  UserPreference,
+} from './types/legal';
+
+const VIEW_TITLES: Record<AppView, string> = {
+  painel: 'Painel de Controle',
+  processos: 'Clientes e Processos',
+  novo: 'Cadastrar Processo',
+  alertas: 'Alertas de Vencimento',
+  codigo: 'Supabase, Git e Vercel',
+  config: 'Configurações',
+};
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  const [view, setView] = useState<AppView>('painel');
+  const [cases, setCases] = useState<LegalCase[]>([]);
+  const [installments, setInstallments] = useState<Installment[]>([]);
+  const [preferences, setPreferences] = useState<UserPreference | null>(null);
+
+  const [loadingData, setLoadingData] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
+  const [editingCase, setEditingCase] = useState<LegalCase | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerCaseId, setScannerCaseId] = useState<string | null>(null);
+
+  const alertDaysAhead = preferences?.alertDaysAhead ?? 7;
+  const defaultCourt = preferences?.defaultCourt ?? 'TJSP';
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((curr) => (curr === msg ? null : curr));
+    }, 2800);
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  const loadData = useCallback(async (uid: string) => {
+    setLoadingData(true);
+    setDataError(null);
+    try {
+      const result = await fetchAllLegalData(uid);
+      setCases(result.cases);
+      setInstallments(result.installments);
+      setPreferences(result.preferences);
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível carregar os dados do escritório. Tente atualizar a página.');
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user) {
+      setCases([]);
+      setInstallments([]);
+      setPreferences(null);
+      setSelectedCaseId(null);
+      setEditingCase(null);
+      return;
+    }
+    void loadData(user.uid);
+  }, [authReady, user, loadData]);
+
+  const urgentCount = useMemo(
+    () =>
+      installments.filter((i) => {
+        const level = classifyAlert(i, alertDaysAhead);
+        return level === 'vencida' || level === 'hoje' || level === 'proxima';
+      }).length,
+    [installments, alertDaysAhead],
+  );
+
+  const selectedCase = useMemo(
+    () => (selectedCaseId ? cases.find((c) => c.id === selectedCaseId) ?? null : null),
+    [cases, selectedCaseId],
+  );
+
+  const selectedInstallments = useMemo(
+    () => (selectedCase ? installments.filter((i) => i.caseId === selectedCase.id) : []),
+    [installments, selectedCase],
+  );
+
+  const editingInstallments = useMemo(
+    () => (editingCase ? installments.filter((i) => i.caseId === editingCase.id) : []),
+    [installments, editingCase],
+  );
+
+  async function handleSaveCase(draft: CaseFormDraft, regenerateSchedule: boolean) {
+    if (!user) return;
+    setSaving(true);
+    setDataError(null);
+    try {
+      if (editingCase) {
+        await updateCaseDetails(user.uid, editingCase.id, draft, editingInstallments, regenerateSchedule);
+        showToast('Processo atualizado com sucesso.');
+      } else {
+        await createCaseWithInstallments(user.uid, draft);
+        showToast('Processo e parcelas cadastrados.');
+      }
+      setEditingCase(null);
+      await loadData(user.uid);
+      setView('processos');
+    } catch (err) {
+      console.error(err);
+      setDataError('Erro ao salvar processo. Verifique os campos e tente novamente.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleTogglePaid(inst: Installment, nextPaid: boolean) {
+    if (!user) return;
+    const parent = cases.find((c) => c.id === inst.caseId);
+    try {
+      await toggleInstallmentPaid(inst, nextPaid, parent);
+      await loadData(user.uid);
+      showToast(nextPaid ? 'Pagamento registrado.' : 'Parcela reaberta.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível atualizar o status da parcela.');
+    }
+  }
+
+  async function handleDeleteCase(legalCase: LegalCase, relatedInstallments: Installment[]) {
+    if (!user) return;
+    try {
+      await deleteCaseWithInstallments(legalCase.id, relatedInstallments);
+      setSelectedCaseId(null);
+      await loadData(user.uid);
+      showToast('Processo excluído.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível excluir o processo.');
+    }
+  }
+
+  async function handleSeedExamples() {
+    if (!user) return;
+    setSeeding(true);
+    setDataError(null);
+    try {
+      await seedExampleCases(user.uid);
+      await loadData(user.uid);
+      showToast('3 processos de exemplo carregados.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível carregar os exemplos.');
+    } finally {
+      setSeeding(false);
+    }
+  }
+
+  async function handleSavePreferences(nextPrefs: {
+    officeName: string;
+    oabNumber: string;
+    alertDaysAhead: number;
+    defaultCourt: string;
+  }) {
+    if (!user) return;
+    setSaving(true);
+    setDataError(null);
+    try {
+      await saveUserPreferences(user.uid, nextPrefs, Boolean(preferences));
+      await loadData(user.uid);
+      showToast('Preferências salvas.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Erro ao salvar preferências.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function openNewCaseForm() {
+    setEditingCase(null);
+    setView('novo');
+  }
+
+  function openEditCaseForm(legalCase: LegalCase) {
+    setSelectedCaseId(null);
+    setEditingCase(legalCase);
+    setView('novo');
+  }
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="flex items-center gap-3 text-slate-600 text-sm">
+          <Scale className="w-5 h-5 text-blue-700 animate-pulse" />
+          <span>Iniciando JurisControle...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginView />;
+  }
+
+  const navItems: Array<{
+    id: AppView;
+    label: string;
+    mobileLabel: string;
+    icon: typeof LayoutDashboard;
+    badge?: number;
+  }> = [
+    { id: 'painel', label: 'Painel', mobileLabel: 'Painel', icon: LayoutDashboard },
+    { id: 'processos', label: 'Processos', mobileLabel: 'Processos', icon: FolderOpen },
+    { id: 'novo', label: 'Novo processo', mobileLabel: 'Novo', icon: Plus },
+    {
+      id: 'alertas',
+      label: 'Alertas',
+      mobileLabel: 'Alertas',
+      icon: BellRing,
+      badge: urgentCount,
+    },
+    { id: 'codigo', label: 'Supabase / Vercel', mobileLabel: 'Código', icon: Code2 },
+  ];
+
+  const pageHeading = editingCase && view === 'novo' ? 'Editar Processo' : VIEW_TITLES[view];
+
+  function openScanner(caseId: string | null = null) {
+    setScannerCaseId(caseId);
+    setScannerOpen(true);
+  }
+
+  return (
+    <div className="min-h-screen bg-white flex">
+      {/* Conteúdo da casca principal (oculto durante impressão de dossiê individual) */}
+      <div className="app-shell-content flex-1 flex min-w-0">
+        {/* Sidebar Desktop limpa em fundo branco */}
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white text-slate-700 border-r border-slate-200 no-print">
+          <div className="h-16 px-6 flex items-center gap-2.5 border-b border-slate-100">
+            <Scale className="w-5 h-5 text-blue-700 shrink-0" />
+            <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+              JurisControle
+            </span>
+          </div>
+
+          <nav className="flex-1 p-4 space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = view === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => (item.id === 'novo' ? openNewCaseForm() : setView(item.id))}
+                  className={`w-full min-h-[42px] px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-blue-50 text-blue-800 font-semibold'
+                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {typeof item.badge === 'number' && item.badge > 0 && (
+                    <span
+                      className={`font-mono text-xs tabular-nums ${
+                        active ? 'text-blue-800' : 'text-amber-700'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => openScanner(null)}
+              className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Camera className="w-4 h-4 shrink-0" />
+              <span>Digitalizar docs</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setView('config')}
+              className={`w-full min-h-[42px] px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                view === 'config'
+                  ? 'bg-blue-50 text-blue-800 font-semibold'
+                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <Settings className="w-4 h-4 shrink-0" />
+              <span>Configurações</span>
+            </button>
+          </nav>
+
+          <div className="p-4 border-t border-slate-100 space-y-3">
+            <div className="min-w-0 px-1">
+              <p className="text-xs font-semibold text-slate-900 truncate">
+                {preferences?.officeName || user.displayName || 'Advogado'}
+              </p>
+              <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                {preferences?.oabNumber || user.email}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void signOut(auth)}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              Sair da conta
+            </button>
+          </div>
+        </aside>
+
+        {/* Conteúdo principal */}
+        <div className="flex-1 lg:pl-64 flex flex-col min-w-0 bg-white">
+          {/* Top bar */}
+          <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 no-print">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Scale className="w-5 h-5 text-blue-700 lg:hidden shrink-0" />
+              <h1 className="font-display text-base sm:text-lg lg:text-xl font-bold text-slate-900 truncate">
+                {pageHeading}
+              </h1>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => openScanner(null)}
+                aria-label="Digitalizar documento"
+                className="btn-soft-3d min-h-[38px] lg:min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Camera className="w-4 h-4 text-blue-700" />
+                <span className="hidden sm:inline">Digitalizar</span>
+              </button>
+
+              {view !== 'novo' && (
+                <button
+                  type="button"
+                  onClick={openNewCaseForm}
+                  className="btn-primary-3d min-h-[38px] lg:min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span className="hidden sm:inline">Novo processo</span>
+                  <span className="sm:hidden">Novo</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setView('config')}
+                aria-label="Configurações"
+                className="lg:hidden w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 shrink-0 cursor-pointer"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void signOut(auth)}
+                aria-label="Sair"
+                className="lg:hidden w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 shrink-0 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          </header>
+
+          {/* Área de trabalho */}
+          <main className="print-main-container flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-24 lg:pb-10">
+          {dataError && (
+            <div className="mb-5 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 flex items-center justify-between gap-3">
+              <span>{dataError}</span>
+              <button
+                type="button"
+                onClick={() => setDataError(null)}
+                className="text-xs font-semibold underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+          )}
+
+          {loadingData && cases.length === 0 ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                {[1, 2, 3, 4].map((k) => (
+                  <div key={k} className="h-28 bg-white border border-slate-200 rounded-xl animate-pulse" />
+                ))}
+              </div>
+              <div className="h-64 bg-white border border-slate-200 rounded-xl animate-pulse" />
+            </div>
+          ) : (
+            <>
+              {view === 'painel' && (
+                <DashboardView
+                  cases={cases}
+                  installments={installments}
+                  alertDaysAhead={alertDaysAhead}
+                  seeding={seeding}
+                  onSeedExamples={() => void handleSeedExamples()}
+                  onNavigate={setView}
+                  onSelectCase={(c) => setSelectedCaseId(c.id)}
+                  onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
+                  onOpenScanner={() => openScanner(null)}
+                />
+              )}
+
+              {view === 'processos' && (
+                <CasesView
+                  cases={cases}
+                  installments={installments}
+                  alertDaysAhead={alertDaysAhead}
+                  onSelectCase={(c) => setSelectedCaseId(c.id)}
+                  onNewCase={openNewCaseForm}
+                />
+              )}
+
+              {view === 'novo' && (
+                <CaseFormView
+                  defaultCourt={defaultCourt}
+                  editingCase={editingCase}
+                  editingInstallments={editingInstallments}
+                  saving={saving}
+                  onCancel={() => {
+                    setEditingCase(null);
+                    setView('processos');
+                  }}
+                  onSubmit={handleSaveCase}
+                />
+              )}
+
+              {view === 'alertas' && (
+                <AlertsView
+                  cases={cases}
+                  installments={installments}
+                  alertDaysAhead={alertDaysAhead}
+                  onSelectCase={(c) => setSelectedCaseId(c.id)}
+                  onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
+                />
+              )}
+
+              {view === 'codigo' && <SupabaseGuideView />}
+
+              {view === 'config' && (
+                <SettingsView
+                  preferences={preferences}
+                  saving={saving}
+                  onSave={handleSavePreferences}
+                />
+              )}
+            </>
+          )}
+        </main>
+        </div>
+
+        {/* Bottom Navigation Bar (Mobile) — <= 60px height */}
+        <nav
+          aria-label="Navegação principal"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-5 safe-bottom no-print"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => (item.id === 'novo' ? openNewCaseForm() : setView(item.id))}
+                className={`min-h-[54px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer relative ${
+                  active ? 'text-blue-700 font-semibold' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="truncate max-w-full px-1">{item.mobileLabel}</span>
+                {typeof item.badge === 'number' && item.badge > 0 && (
+                  <span className="absolute top-1.5 right-3 font-mono text-[10px] font-bold text-red-700 tabular-nums">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Modal/Drawer de detalhes do caso */}
+      {selectedCase && (
+        <CaseDetailModal
+          legalCase={selectedCase}
+          installments={selectedInstallments}
+          alertDaysAhead={alertDaysAhead}
+          onClose={() => setSelectedCaseId(null)}
+          onEdit={openEditCaseForm}
+          onDelete={handleDeleteCase}
+          onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
+          onScanDocument={(caseId) => {
+            setSelectedCaseId(null);
+            openScanner(caseId);
+          }}
+        />
+      )}
+
+      {/* Digitalizador discreto com envio ao Google Drive */}
+      {scannerOpen && (
+        <DocumentScannerModal
+          cases={cases}
+          initialCaseId={scannerCaseId}
+          onClose={() => setScannerOpen(false)}
+          onNotify={showToast}
+        />
+      )}
+
+      {/* Toast discreto */}
+      {toast && (
+        <div
+          role="status"
+          className="no-print fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium shadow-lg whitespace-nowrap"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
