@@ -38,7 +38,7 @@ import {
 import type { LegalCase } from '../types/legal';
 
 const FOLDER_PREF_KEY = 'juriscontrole_drive_folder_id';
-const TARGET_DRIVE_EMAIL = 'cecaneryadv@gmail.com';
+const TARGET_DRIVE_EMAIL = 'conceicaoneryadv@gmail.com';
 
 interface DocumentScannerModalProps {
   cases: LegalCase[];

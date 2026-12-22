@@ -46,7 +46,7 @@ export function SupabaseGuideView() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/50 space-y-1">
             <p className="font-semibold text-slate-900">1. Supabase + Google Drive</p>
-            <p className="font-mono text-blue-700 break-all">cecaneryadv@gmail.com</p>
+            <p className="font-mono text-blue-700 break-all">conceicaoneryadv@gmail.com</p>
             <p className="text-slate-600 leading-relaxed">
               Crie o projeto no Supabase, rode o script SQL abaixo e copie a URL e a chave anon public. As digitalizações usam o Drive desta conta.
             </p>
