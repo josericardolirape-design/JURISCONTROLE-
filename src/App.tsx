@@ -3,7 +3,6 @@ import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   BellRing,
   Camera,
-  Code2,
   FolderOpen,
   LogOut,
   Plus,
@@ -20,7 +19,6 @@ import { DocumentScannerModal } from './components/DocumentScannerModal';
 import { LoginView } from './components/LoginView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsView } from './components/SettingsView';
-import { SupabaseGuideView } from './components/SupabaseGuideView';
 import { auth } from './lib/firebase';
 import { classifyAlert } from './lib/legalUtils';
 import {
@@ -45,7 +43,6 @@ const VIEW_TITLES: Record<AppView, string> = {
   atencao: 'Atenção Imediata',
   financeiro: 'Financeiro',
   novo: 'Cadastrar Processo',
-  codigo: 'Supabase, Git e Vercel',
   config: 'Configurações',
 };
 
@@ -267,7 +264,6 @@ export default function App() {
     },
     { id: 'financeiro', label: 'Financeiro', mobileLabel: 'Financeiro', icon: Wallet },
     { id: 'novo', label: 'Novo processo', mobileLabel: 'Novo', icon: Plus },
-    { id: 'codigo', label: 'Supabase / Vercel', mobileLabel: 'Código', icon: Code2 },
   ];
 
   const pageHeading = editingCase && view === 'novo' ? 'Editar Processo' : VIEW_TITLES[view];
@@ -493,8 +489,6 @@ export default function App() {
                 />
               )}
 
-              {view === 'codigo' && <SupabaseGuideView />}
-
               {view === 'config' && (
                 <SettingsView
                   preferences={preferences}
@@ -513,7 +507,7 @@ export default function App() {
         {/* Bottom Navigation Bar (Mobile) — <= 60px height */}
         <nav
           aria-label="Navegação principal"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-5 safe-bottom no-print"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-4 safe-bottom no-print"
         >
           {navItems.map((item) => {
             const Icon = item.icon;
