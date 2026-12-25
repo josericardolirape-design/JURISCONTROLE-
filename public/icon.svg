@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="JurisControle">
+  <rect width="512" height="512" rx="112" fill="#1d4ed8"/>
+  <g fill="none" stroke="#ffffff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M256 116v264"/>
+    <path d="M172 380h168"/>
+    <path d="M132 184h248"/>
+    <path d="M168 184l-44 104h88l-44-104z"/>
+    <path d="M344 184l-44 104h88l-44-104z"/>
+    <path d="M124 288a44 44 0 0 0 88 0"/>
+    <path d="M300 288a44 44 0 0 0 88 0"/>
+    <circle cx="256" cy="116" r="14" fill="#ffffff" stroke="none"/>
+  </g>
+</svg>

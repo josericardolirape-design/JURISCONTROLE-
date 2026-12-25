@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Save, Trash2 } from 'lucide-react';
 import { COURT_OPTIONS } from '../lib/legalUtils';
 import { SCHEMA_LIMITS, type UserPreference } from '../types/legal';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
   preferences: UserPreference | null;
@@ -144,6 +145,17 @@ export function SettingsView({
           <Save className="w-4 h-4" />
           {saving ? 'Salvando...' : 'Salvar preferências'}
         </button>
+      </div>
+
+      {/* Instalação no PC e celular */}
+      <div className="pt-5 border-t border-slate-100 space-y-2.5">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">Instalar no PC e celular</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Adicione o JurisControle como aplicativo na área de trabalho ou na tela inicial do celular.
+          </p>
+        </div>
+        <PWAInstallButton variant="settings" />
       </div>
 
       {/* Limpeza opcional dos registros salvos na conta */}

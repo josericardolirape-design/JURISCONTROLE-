@@ -18,6 +18,7 @@ import { CasesView } from './components/CasesView';
 import { FinanceView } from './components/FinanceView';
 import { DocumentScannerModal } from './components/DocumentScannerModal';
 import { LoginView } from './components/LoginView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsView } from './components/SettingsView';
 import { SupabaseGuideView } from './components/SupabaseGuideView';
 import { auth } from './lib/firebase';
@@ -342,6 +343,8 @@ export default function App() {
               <Settings className="w-4 h-4 shrink-0" />
               <span>Configurações</span>
             </button>
+
+            <PWAInstallButton variant="sidebar" />
           </nav>
 
           <div className="p-4 border-t border-slate-100 space-y-3">
@@ -376,6 +379,7 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <PWAInstallButton variant="header" />
               <button
                 type="button"
                 onClick={() => openScanner(null)}
