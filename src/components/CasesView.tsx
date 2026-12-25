@@ -357,7 +357,7 @@ export function CasesView({
                         <th className="py-3 px-4">Processo / Tribunal</th>
                         <th className="py-3 px-4">Status</th>
                         <th className="py-3 px-4">Próx. vencimento</th>
-                        <th className="py-3 px-4 text-right">Valor da causa</th>
+                        <th className="py-3 px-4 text-right">Honorários</th>
                         <th className="py-3 px-5 text-right">Autos</th>
                       </tr>
                     </thead>
@@ -432,7 +432,7 @@ export function CasesView({
                               )}
                             </td>
                             <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                              {formatCurrency(c.caseValue)}
+                              {formatCurrency(c.feeTotal)}
                             </td>
                             <td className="py-3.5 px-5 text-right whitespace-nowrap">
                               {link ? (
@@ -509,7 +509,7 @@ export function CasesView({
 
                         <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-xs">
                           <span className="font-mono text-slate-600 tabular-nums">
-                            Causa: {formatCurrency(c.caseValue)}
+                            Honorários: {formatCurrency(c.feeTotal)}
                           </span>
 
                           <div className="flex items-center gap-3">

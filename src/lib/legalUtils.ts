@@ -442,13 +442,14 @@ export function exportCasesToCsv(cases: LegalCase[], installments: Installment[]
     'Tribunal',
     'Processo (CNJ)',
     'Status',
-    'Valor da Causa (BRL)',
     'Honorários (BRL)',
     'Sinal (BRL)',
     'Sinal Pago',
     'Parcelas',
     'Recebido (BRL)',
     'Em Aberto (BRL)',
+    'Sua Parte (BRL)',
+    'Repasse Colegas (BRL)',
     'Link do Processo',
   ];
 
@@ -458,6 +459,14 @@ export function exportCasesToCsv(cases: LegalCase[], installments: Installment[]
     const related = installments.filter((i) => i.caseId === c.id);
     const received = related.filter((i) => i.paid).reduce((s, i) => s + i.amount, 0);
     const pending = related.filter((i) => !i.paid).reduce((s, i) => s + i.amount, 0);
+    const lawyerTotal = related.reduce(
+      (s, i) => s + getSplitBreakdown(i.amount, i.isSplit ? i.splits : []).lawyerAmount,
+      0,
+    );
+    const colleaguesTotal = related.reduce(
+      (s, i) => s + getSplitBreakdown(i.amount, i.isSplit ? i.splits : []).colleaguesAmount,
+      0,
+    );
     return [
       c.clientName,
       c.clientCpf,
@@ -467,13 +476,14 @@ export function exportCasesToCsv(cases: LegalCase[], installments: Installment[]
       c.courtCode,
       c.processNumber,
       c.status,
-      c.caseValue.toFixed(2).replace('.', ','),
       c.feeTotal.toFixed(2).replace('.', ','),
       c.downPayment.toFixed(2).replace('.', ','),
       c.downPaymentPaid ? 'Sim' : 'Não',
       c.installmentCount,
       received.toFixed(2).replace('.', ','),
       pending.toFixed(2).replace('.', ','),
+      lawyerTotal.toFixed(2).replace('.', ','),
+      colleaguesTotal.toFixed(2).replace('.', ','),
       c.processUrl,
     ]
       .map(escapeCsv)

@@ -277,13 +277,7 @@ export function CaseDetailModal({
           {/* Resumo financeiro */}
           <section className="space-y-3">
             <h3 className="text-xs font-semibold text-slate-500">Resumo financeiro</h3>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="border border-slate-200 rounded-xl p-3.5">
-                <p className="text-xs text-slate-500">Valor da causa</p>
-                <p className="mt-1 font-mono text-base font-semibold text-slate-900 tabular-nums">
-                  {formatCurrency(legalCase.caseValue)}
-                </p>
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="border border-slate-200 rounded-xl p-3.5">
                 <p className="text-xs text-slate-500">Honorários</p>
                 <p className="mt-1 font-mono text-base font-semibold text-slate-900 tabular-nums">

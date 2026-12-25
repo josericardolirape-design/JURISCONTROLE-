@@ -28,7 +28,7 @@ export type InstallmentKind = 'sinal' | 'parcela';
 export type ScheduleInterval = 'mensal' | 'quinzenal' | 'semanal' | 'bimestral' | 'trimestral';
 
 export const SCHEDULE_INTERVALS: Array<{ id: ScheduleInterval; label: string }> = [
-  { id: 'mensal', label: 'Mensal (todo mês)' },
+  { id: 'mensal', label: 'Mensal (a cada 30 dias)' },
   { id: 'quinzenal', label: 'Quinzenal (15 dias)' },
   { id: 'semanal', label: 'Semanal (7 dias)' },
   { id: 'bimestral', label: 'Bimestral (2 meses)' },
