@@ -1,10 +1,14 @@
 import { useMemo, useState } from 'react';
 import {
+  Camera,
+  Check,
+  Copy,
   Download,
   ExternalLink,
   Plus,
   Printer,
   Search,
+  X,
 } from 'lucide-react';
 import {
   classifyAlert,
@@ -21,6 +25,13 @@ interface CasesViewProps {
   alertDaysAhead: number;
   onSelectCase: (legalCase: LegalCase) => void;
   onNewCase: () => void;
+  onOpenScanner: () => void;
+}
+
+type QuickStatusFilter = 'Todos' | 'Com atraso' | (typeof CASE_STATUSES)[number];
+
+function onlyDigits(value: string): string {
+  return value.replace(/\D/g, '');
 }
 
 export function CasesView({
@@ -29,10 +40,13 @@ export function CasesView({
   alertDaysAhead,
   onSelectCase,
   onNewCase,
+  onOpenScanner,
 }: CasesViewProps) {
   const [search, setSearch] = useState('');
   const [causeFilter, setCauseFilter] = useState('Todas');
-  const [statusFilter, setStatusFilter] = useState('Todos');
+  const [courtFilter, setCourtFilter] = useState('Todos');
+  const [statusFilter, setStatusFilter] = useState<QuickStatusFilter>('Todos');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const statsByCase = useMemo(() => {
     const map = new Map<
@@ -60,24 +74,103 @@ export function CasesView({
     return map;
   }, [cases, installments, alertDaysAhead]);
 
+  const availableCourts = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of cases) {
+      if (c.courtCode) set.add(c.courtCode);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [cases]);
+
+  const overdueCaseCount = useMemo(() => {
+    let count = 0;
+    for (const st of statsByCase.values()) {
+      if (st.overdueCount > 0) count += 1;
+    }
+    return count;
+  }, [statsByCase]);
+
   const filtered = useMemo(() => {
-    const term = search.trim().toLowerCase();
+    const rawTerm = search.trim().toLowerCase();
+    const digitTerm = onlyDigits(rawTerm);
+
     return cases.filter((c) => {
       if (causeFilter !== 'Todas' && c.causeType !== causeFilter) return false;
-      if (statusFilter !== 'Todos' && c.status !== statusFilter) return false;
-      if (!term) return true;
-      return (
-        c.clientName.toLowerCase().includes(term) ||
-        c.clientCpf.toLowerCase().includes(term) ||
-        c.processNumber.toLowerCase().includes(term) ||
-        c.courtCode.toLowerCase().includes(term) ||
-        c.causeType.toLowerCase().includes(term)
-      );
+      if (courtFilter !== 'Todos' && c.courtCode !== courtFilter) return false;
+
+      if (statusFilter === 'Com atraso') {
+        const st = statsByCase.get(c.id);
+        if (!st || st.overdueCount === 0) return false;
+      } else if (statusFilter !== 'Todos' && c.status !== statusFilter) {
+        return false;
+      }
+
+      if (!rawTerm) return true;
+
+      const textMatch =
+        c.clientName.toLowerCase().includes(rawTerm) ||
+        c.clientCpf.toLowerCase().includes(rawTerm) ||
+        c.clientPhone.toLowerCase().includes(rawTerm) ||
+        c.clientAddress.toLowerCase().includes(rawTerm) ||
+        c.processNumber.toLowerCase().includes(rawTerm) ||
+        c.courtCode.toLowerCase().includes(rawTerm) ||
+        c.causeType.toLowerCase().includes(rawTerm) ||
+        c.status.toLowerCase().includes(rawTerm) ||
+        (c.notes || '').toLowerCase().includes(rawTerm);
+
+      if (textMatch) return true;
+
+      // Busca inteligente por números sem pontuação (CPF, telefone ou CNJ)
+      if (digitTerm.length >= 3) {
+        return (
+          onlyDigits(c.clientCpf).includes(digitTerm) ||
+          onlyDigits(c.clientPhone).includes(digitTerm) ||
+          onlyDigits(c.processNumber).includes(digitTerm)
+        );
+      }
+
+      return false;
     });
-  }, [cases, search, causeFilter, statusFilter]);
+  }, [cases, search, causeFilter, courtFilter, statusFilter, statsByCase]);
+
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    causeFilter !== 'Todas' ||
+    courtFilter !== 'Todos' ||
+    statusFilter !== 'Todos';
+
+  function clearFilters() {
+    setSearch('');
+    setCauseFilter('Todas');
+    setCourtFilter('Todos');
+    setStatusFilter('Todos');
+  }
+
+  async function handleCopyProcessNumber(caseId: string, processNumber: string) {
+    try {
+      await navigator.clipboard.writeText(processNumber);
+      setCopiedId(caseId);
+      window.setTimeout(() => {
+        setCopiedId((curr) => (curr === caseId ? null : curr));
+      }, 1800);
+    } catch {
+      // Silencioso caso clipboard não esteja disponível
+    }
+  }
+
+  const quickTabs: Array<{ id: QuickStatusFilter; label: string; count?: number }> = [
+    { id: 'Todos', label: 'Todos', count: cases.length },
+    ...(overdueCaseCount > 0
+      ? [{ id: 'Com atraso' as QuickStatusFilter, label: 'Com atraso', count: overdueCaseCount }]
+      : []),
+    ...CASE_STATUSES.map((s) => ({
+      id: s as QuickStatusFilter,
+      label: s,
+    })),
+  ];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div className="print-only border-b border-slate-300 pb-3 mb-4">
         <h2 className="text-xl font-bold text-slate-900">JurisControle — Relatório de Processos</h2>
         <p className="text-xs text-slate-600 mt-0.5">
@@ -85,119 +178,287 @@ export function CasesView({
         </p>
       </div>
 
-      {/* Barra de busca e filtros */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row gap-3 lg:items-center lg:justify-between no-print">
-        <div className="relative flex-1 min-w-0">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por cliente, CPF, nº do processo ou tribunal..."
-            className="w-full min-h-[42px] pl-10 pr-4 py-2 text-sm bg-slate-50/70 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
-          />
+      {/* Estado inicial totalmente limpo */}
+      {cases.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-8 sm:p-12 text-center max-w-xl mx-auto mt-6">
+          <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900">
+            Nenhum processo cadastrado
+          </h2>
+          <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+            Cadastre seu primeiro cliente com CPF, telefone, número CNJ e honorários. Depois você encontra qualquer processo aqui em segundos.
+          </p>
+          <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onNewCase}
+              className="btn-primary-3d w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Cadastrar primeiro processo
+            </button>
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              className="btn-soft-3d w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Camera className="w-4 h-4 text-blue-700" />
+              Digitalizar
+            </button>
+          </div>
         </div>
+      ) : (
+        <>
+          {/* Busca principal em destaque + filtros rápidos */}
+          <div className="space-y-3 no-print">
+            <div className="relative">
+              <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar cliente, CPF, telefone, nº do processo ou tribunal (aceita sem pontos)..."
+                aria-label="Buscar processos"
+                className="w-full min-h-[48px] pl-12 pr-11 py-2.5 text-sm sm:text-base bg-white border border-slate-300 rounded-xl shadow-xs focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Limpar busca"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={causeFilter}
-            onChange={(e) => setCauseFilter(e.target.value)}
-            aria-label="Filtrar por tipo da causa"
-            className="min-h-[42px] px-3 py-2 text-sm bg-slate-50/70 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:border-blue-600"
-          >
-            <option value="Todas">Todas as causas</option>
-            {CAUSE_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
+            {/* Filtros de status em 1 clique + seletores compactos e ações */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+              <div className="overflow-x-auto -mx-1 px-1">
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+                  {quickTabs.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setStatusFilter(item.id)}
+                      className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        statusFilter === item.id
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {item.label}
+                      {typeof item.count === 'number' && (
+                        <span
+                          className={`font-mono ml-1 tabular-nums ${
+                            item.id === 'Com atraso' ? 'text-red-700' : 'opacity-70'
+                          }`}
+                        >
+                          {item.count}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            aria-label="Filtrar por status"
-            className="min-h-[42px] px-3 py-2 text-sm bg-slate-50/70 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:border-blue-600"
-          >
-            <option value="Todos">Todos os status</option>
-            {CASE_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <select
+                  value={causeFilter}
+                  onChange={(e) => setCauseFilter(e.target.value)}
+                  aria-label="Filtrar por tipo da causa"
+                  className="min-h-[38px] px-3 py-1.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:border-blue-600"
+                >
+                  <option value="Todas">Todas as causas</option>
+                  {CAUSE_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            disabled={filtered.length === 0}
-            className="btn-soft-3d min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Printer className="w-4 h-4 text-slate-600" />
-            Imprimir PDF
-          </button>
+                {availableCourts.length >= 2 && (
+                  <select
+                    value={courtFilter}
+                    onChange={(e) => setCourtFilter(e.target.value)}
+                    aria-label="Filtrar por tribunal"
+                    className="min-h-[38px] px-3 py-1.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:border-blue-600"
+                  >
+                    <option value="Todos">Todos tribunais</option>
+                    {availableCourts.map((court) => (
+                      <option key={court} value={court}>
+                        {court}
+                      </option>
+                    ))}
+                  </select>
+                )}
 
-          <button
-            type="button"
-            onClick={() => exportCasesToCsv(filtered, installments)}
-            disabled={filtered.length === 0}
-            className="btn-soft-3d min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-slate-600" />
-            CSV
-          </button>
-        </div>
-      </div>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  disabled={filtered.length === 0}
+                  className="btn-soft-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5 text-slate-600" />
+                  PDF
+                </button>
 
-      {/* Lista / Tabela */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        {filtered.length === 0 ? (
-          <div className="p-10 text-center space-y-3">
-            <p className="text-sm font-medium text-slate-900">
-              {cases.length === 0
-                ? 'Você ainda não cadastrou nenhum processo.'
-                : 'Nenhum processo corresponde aos filtros aplicados.'}
-            </p>
-            {cases.length === 0 ? (
-              <button
-                type="button"
-                onClick={onNewCase}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                Novo processo
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch('');
-                  setCauseFilter('Todas');
-                  setStatusFilter('Todos');
-                }}
-                className="text-sm font-medium text-blue-700 hover:underline cursor-pointer"
-              >
-                Limpar filtros
-              </button>
+                <button
+                  type="button"
+                  onClick={() => exportCasesToCsv(filtered, installments)}
+                  disabled={filtered.length === 0}
+                  className="btn-soft-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-600" />
+                  CSV
+                </button>
+              </div>
+            </div>
+
+            {hasActiveFilters && (
+              <div className="flex items-center justify-between gap-3 text-xs text-slate-600 px-1">
+                <span className="tabular-nums">
+                  Mostrando {filtered.length} de {cases.length} processos
+                </span>
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Limpar filtros
+                </button>
+              </div>
             )}
           </div>
-        ) : (
-          <>
-            {/* Desktop Table */}
-            <div className="hidden lg:block overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
-                    <th className="py-3.5 px-5">Cliente / CPF</th>
-                    <th className="py-3.5 px-4">Processo / Causa</th>
-                    <th className="py-3.5 px-4">Status</th>
-                    <th className="py-3.5 px-4 text-right">Valor da causa</th>
-                    <th className="py-3.5 px-4 text-right">Recebido / Aberto</th>
-                    <th className="py-3.5 px-4">Próx. vencimento</th>
-                    <th className="py-3.5 px-5 text-right">Autos</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
+
+          {/* Lista / Tabela */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            {filtered.length === 0 ? (
+              <div className="p-10 text-center space-y-3">
+                <p className="text-sm font-medium text-slate-900">
+                  Nenhum processo encontrado com essa busca.
+                </p>
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="text-sm font-medium text-blue-700 hover:underline cursor-pointer"
+                >
+                  Limpar busca e filtros
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Desktop Table */}
+                <div className="hidden lg:block overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-left text-xs font-medium text-slate-500">
+                        <th className="py-3 px-5">Cliente / CPF</th>
+                        <th className="py-3 px-4">Processo / Tribunal</th>
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4">Próx. vencimento</th>
+                        <th className="py-3 px-4 text-right">Valor da causa</th>
+                        <th className="py-3 px-5 text-right">Autos</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filtered.map((c) => {
+                        const st = statsByCase.get(c.id) ?? {
+                          received: 0,
+                          pending: 0,
+                          overdueCount: 0,
+                          nextDue: null,
+                        };
+                        const link = safeExternalUrl(c.processUrl);
+                        return (
+                          <tr
+                            key={c.id}
+                            onClick={() => onSelectCase(c)}
+                            className="hover:bg-slate-50 transition-colors cursor-pointer"
+                          >
+                            <td className="py-3.5 px-5">
+                              <p className="font-semibold text-slate-900">{c.clientName}</p>
+                              <p className="text-xs font-mono text-slate-500 tabular-nums mt-0.5">
+                                {c.clientCpf}
+                                {c.clientPhone ? ` · ${c.clientPhone}` : ''}
+                              </p>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <p className="text-slate-800">
+                                {c.causeType}
+                                <span className="text-slate-400 mx-1.5">·</span>
+                                <span className="text-xs font-mono text-slate-600">
+                                  {c.courtCode}
+                                </span>
+                              </p>
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                <span className="text-xs font-mono text-slate-500 tabular-nums truncate max-w-[220px]">
+                                  {c.processNumber || 'Sem número CNJ'}
+                                </span>
+                                {c.processNumber && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleCopyProcessNumber(c.id, c.processNumber);
+                                    }}
+                                    title="Copiar número do processo"
+                                    aria-label="Copiar número do processo"
+                                    className="text-slate-400 hover:text-slate-700 p-0.5 rounded cursor-pointer no-print"
+                                  >
+                                    {copiedId === c.id ? (
+                                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
+                              {c.status}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs whitespace-nowrap">
+                              {st.overdueCount > 0 ? (
+                                <span className="font-semibold text-red-700 tabular-nums">
+                                  {st.overdueCount} atrasada{st.overdueCount > 1 ? 's' : ''}
+                                </span>
+                              ) : st.nextDue ? (
+                                <span className="font-mono text-slate-700 tabular-nums">
+                                  {formatDateBr(st.nextDue)}
+                                </span>
+                              ) : (
+                                <span className="text-emerald-700 font-medium">Quitado</span>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                              {formatCurrency(c.caseValue)}
+                            </td>
+                            <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                              {link ? (
+                                <a
+                                  href={link}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
+                                >
+                                  Abrir autos
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </a>
+                              ) : (
+                                <span className="text-xs text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile & Tablet Cards */}
+                <div className="lg:hidden divide-y divide-slate-100">
                   {filtered.map((c) => {
                     const st = statsByCase.get(c.id) ?? {
                       received: 0,
@@ -207,149 +468,96 @@ export function CasesView({
                     };
                     const link = safeExternalUrl(c.processUrl);
                     return (
-                      <tr
+                      <div
                         key={c.id}
                         onClick={() => onSelectCase(c)}
-                        className="hover:bg-slate-50 transition-colors cursor-pointer"
+                        className="p-4 active:bg-slate-50 space-y-2 cursor-pointer"
                       >
-                        <td className="py-3.5 px-5">
-                          <p className="font-semibold text-slate-900">{c.clientName}</p>
-                          <p className="text-xs font-mono text-slate-500 tabular-nums mt-0.5">
-                            {c.clientCpf}
-                          </p>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <p className="text-slate-800">
-                            {c.causeType}
-                            <span className="text-slate-400 mx-1.5">·</span>
-                            <span className="text-xs font-mono text-slate-600">{c.courtCode}</span>
-                          </p>
-                          <p className="text-xs font-mono text-slate-500 tabular-nums mt-0.5 truncate max-w-[230px]">
-                            {c.processNumber || 'Número não informado'}
-                          </p>
-                        </td>
-                        <td className="py-3.5 px-4 text-xs font-medium text-slate-700">
-                          {c.status}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-900">
-                          {formatCurrency(c.caseValue)}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-mono text-xs tabular-nums">
-                          <p className="text-emerald-700 font-semibold">
-                            {formatCurrency(st.received)}
-                          </p>
-                          <p className="text-slate-500 mt-0.5">{formatCurrency(st.pending)}</p>
-                        </td>
-                        <td className="py-3.5 px-4 text-xs">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 text-base truncate">
+                              {c.clientName}
+                            </p>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {c.causeType} · {c.courtCode} · {c.status}
+                            </p>
+                          </div>
                           {st.overdueCount > 0 ? (
-                            <span className="font-medium text-red-700 tabular-nums">
+                            <span className="text-xs font-semibold text-red-700 whitespace-nowrap shrink-0">
                               {st.overdueCount} atrasada{st.overdueCount > 1 ? 's' : ''}
                             </span>
                           ) : st.nextDue ? (
-                            <span className="font-mono text-slate-700 tabular-nums">
+                            <span className="font-mono text-xs text-slate-600 tabular-nums shrink-0">
                               {formatDateBr(st.nextDue)}
                             </span>
                           ) : (
-                            <span className="text-emerald-700 font-medium">Quitado</span>
+                            <span className="text-xs font-medium text-emerald-700 shrink-0">
+                              Quitado
+                            </span>
                           )}
-                        </td>
-                        <td className="py-3.5 px-5 text-right">
-                          {link ? (
-                            <a
-                              href={link}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
-                            >
-                              Acessar
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                          ) : (
-                            <span className="text-xs text-slate-400">—</span>
+                        </div>
+
+                        <div className="text-xs font-mono text-slate-500 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span>{c.clientCpf}</span>
+                          {c.processNumber && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate max-w-full">{c.processNumber}</span>
+                            </>
                           )}
-                        </td>
-                      </tr>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-xs">
+                          <span className="font-mono text-slate-600 tabular-nums">
+                            Causa: {formatCurrency(c.caseValue)}
+                          </span>
+
+                          <div className="flex items-center gap-3">
+                            {c.processNumber && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleCopyProcessNumber(c.id, c.processNumber);
+                                }}
+                                className="inline-flex items-center gap-1 font-medium text-slate-600 whitespace-nowrap shrink-0 cursor-pointer no-print"
+                              >
+                                {copiedId === c.id ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                    Copiado
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3.5 h-3.5" />
+                                    Copiar CNJ
+                                  </>
+                                )}
+                              </button>
+                            )}
+                            {link && (
+                              <a
+                                href={link}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 font-semibold text-blue-700 whitespace-nowrap shrink-0"
+                              >
+                                Abrir autos
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      </div>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile & Tablet Cards */}
-            <div className="lg:hidden divide-y divide-slate-100">
-              {filtered.map((c) => {
-                const st = statsByCase.get(c.id) ?? {
-                  received: 0,
-                  pending: 0,
-                  overdueCount: 0,
-                  nextDue: null,
-                };
-                const link = safeExternalUrl(c.processUrl);
-                return (
-                  <div
-                    key={c.id}
-                    onClick={() => onSelectCase(c)}
-                    className="p-4 active:bg-slate-50 space-y-2.5 cursor-pointer"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-slate-900 text-base truncate">
-                          {c.clientName}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {c.causeType} · {c.courtCode} · {c.status}
-                        </p>
-                      </div>
-                      <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums shrink-0">
-                        {formatCurrency(c.caseValue)}
-                      </span>
-                    </div>
-
-                    <div className="text-xs font-mono text-slate-500 tabular-nums flex flex-wrap gap-x-2 gap-y-0.5">
-                      <span>{c.clientCpf}</span>
-                      {c.processNumber && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{c.processNumber}</span>
-                        </>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-xs">
-                      <div className="flex items-center gap-3 tabular-nums">
-                        <span className="text-emerald-700 font-medium">
-                          Pago: {formatCurrency(st.received)}
-                        </span>
-                        <span className="text-slate-600">
-                          Aberto: {formatCurrency(st.pending)}
-                        </span>
-                      </div>
-
-                      {st.overdueCount > 0 ? (
-                        <span className="text-red-700 font-semibold">
-                          {st.overdueCount} atrasada{st.overdueCount > 1 ? 's' : ''}
-                        </span>
-                      ) : link ? (
-                        <a
-                          href={link}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1 font-medium text-blue-700 whitespace-nowrap shrink-0"
-                        >
-                          Abrir autos
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </div>
+                </div>
+              </>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }

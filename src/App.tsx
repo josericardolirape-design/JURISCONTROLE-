@@ -5,17 +5,17 @@ import {
   Camera,
   Code2,
   FolderOpen,
-  LayoutDashboard,
   LogOut,
   Plus,
   Scale,
   Settings,
+  Wallet,
 } from 'lucide-react';
 import { AlertsView } from './components/AlertsView';
 import { CaseDetailModal } from './components/CaseDetailModal';
 import { CaseFormView } from './components/CaseFormView';
 import { CasesView } from './components/CasesView';
-import { DashboardView } from './components/DashboardView';
+import { FinanceView } from './components/FinanceView';
 import { DocumentScannerModal } from './components/DocumentScannerModal';
 import { LoginView } from './components/LoginView';
 import { SettingsView } from './components/SettingsView';
@@ -24,10 +24,10 @@ import { auth } from './lib/firebase';
 import { classifyAlert } from './lib/legalUtils';
 import {
   createCaseWithInstallments,
+  deleteAllLegalData,
   deleteCaseWithInstallments,
   fetchAllLegalData,
   saveUserPreferences,
-  seedExampleCases,
   toggleInstallmentPaid,
   updateCaseDetails,
 } from './services/legalStore';
@@ -40,10 +40,10 @@ import type {
 } from './types/legal';
 
 const VIEW_TITLES: Record<AppView, string> = {
-  painel: 'Painel de Controle',
-  processos: 'Clientes e Processos',
+  processos: 'Processos',
+  atencao: 'Atenção Imediata',
+  financeiro: 'Financeiro',
   novo: 'Cadastrar Processo',
-  alertas: 'Alertas de Vencimento',
   codigo: 'Supabase, Git e Vercel',
   config: 'Configurações',
 };
@@ -52,14 +52,13 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
-  const [view, setView] = useState<AppView>('painel');
+  const [view, setView] = useState<AppView>('processos');
   const [cases, setCases] = useState<LegalCase[]>([]);
   const [installments, setInstallments] = useState<Installment[]>([]);
   const [preferences, setPreferences] = useState<UserPreference | null>(null);
 
   const [loadingData, setLoadingData] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [seeding, setSeeding] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -188,19 +187,18 @@ export default function App() {
     }
   }
 
-  async function handleSeedExamples() {
+  async function handleDeleteAllData() {
     if (!user) return;
-    setSeeding(true);
     setDataError(null);
     try {
-      await seedExampleCases(user.uid);
+      await deleteAllLegalData(cases, installments);
+      setSelectedCaseId(null);
+      setEditingCase(null);
       await loadData(user.uid);
-      showToast('3 processos de exemplo carregados.');
+      showToast('Todos os processos e valores foram removidos.');
     } catch (err) {
       console.error(err);
-      setDataError('Não foi possível carregar os exemplos.');
-    } finally {
-      setSeeding(false);
+      setDataError('Não foi possível limpar os dados da conta.');
     }
   }
 
@@ -255,19 +253,19 @@ export default function App() {
     id: AppView;
     label: string;
     mobileLabel: string;
-    icon: typeof LayoutDashboard;
+    icon: typeof FolderOpen;
     badge?: number;
   }> = [
-    { id: 'painel', label: 'Painel', mobileLabel: 'Painel', icon: LayoutDashboard },
     { id: 'processos', label: 'Processos', mobileLabel: 'Processos', icon: FolderOpen },
-    { id: 'novo', label: 'Novo processo', mobileLabel: 'Novo', icon: Plus },
     {
-      id: 'alertas',
-      label: 'Alertas',
-      mobileLabel: 'Alertas',
+      id: 'atencao',
+      label: 'Atenção imediata',
+      mobileLabel: 'Atenção',
       icon: BellRing,
       badge: urgentCount,
     },
+    { id: 'financeiro', label: 'Financeiro', mobileLabel: 'Financeiro', icon: Wallet },
+    { id: 'novo', label: 'Novo processo', mobileLabel: 'Novo', icon: Plus },
     { id: 'codigo', label: 'Supabase / Vercel', mobileLabel: 'Código', icon: Code2 },
   ];
 
@@ -434,30 +432,17 @@ export default function App() {
           )}
 
           {loadingData && cases.length === 0 ? (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="space-y-3">
+              <div className="h-12 bg-white border border-slate-200 rounded-xl animate-pulse" />
+              <div className="h-11 bg-white border border-slate-200 rounded-xl animate-pulse" />
+              <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
                 {[1, 2, 3, 4].map((k) => (
-                  <div key={k} className="h-28 bg-white border border-slate-200 rounded-xl animate-pulse" />
+                  <div key={k} className="h-16 px-5 py-4 animate-pulse" />
                 ))}
               </div>
-              <div className="h-64 bg-white border border-slate-200 rounded-xl animate-pulse" />
             </div>
           ) : (
             <>
-              {view === 'painel' && (
-                <DashboardView
-                  cases={cases}
-                  installments={installments}
-                  alertDaysAhead={alertDaysAhead}
-                  seeding={seeding}
-                  onSeedExamples={() => void handleSeedExamples()}
-                  onNavigate={setView}
-                  onSelectCase={(c) => setSelectedCaseId(c.id)}
-                  onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
-                  onOpenScanner={() => openScanner(null)}
-                />
-              )}
-
               {view === 'processos' && (
                 <CasesView
                   cases={cases}
@@ -465,6 +450,28 @@ export default function App() {
                   alertDaysAhead={alertDaysAhead}
                   onSelectCase={(c) => setSelectedCaseId(c.id)}
                   onNewCase={openNewCaseForm}
+                  onOpenScanner={() => openScanner(null)}
+                />
+              )}
+
+              {view === 'atencao' && (
+                <AlertsView
+                  cases={cases}
+                  installments={installments}
+                  alertDaysAhead={alertDaysAhead}
+                  onSelectCase={(c) => setSelectedCaseId(c.id)}
+                  onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
+                />
+              )}
+
+              {view === 'financeiro' && (
+                <FinanceView
+                  cases={cases}
+                  installments={installments}
+                  alertDaysAhead={alertDaysAhead}
+                  onNavigate={setView}
+                  onSelectCase={(c) => setSelectedCaseId(c.id)}
+                  onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
                 />
               )}
 
@@ -482,23 +489,16 @@ export default function App() {
                 />
               )}
 
-              {view === 'alertas' && (
-                <AlertsView
-                  cases={cases}
-                  installments={installments}
-                  alertDaysAhead={alertDaysAhead}
-                  onSelectCase={(c) => setSelectedCaseId(c.id)}
-                  onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
-                />
-              )}
-
               {view === 'codigo' && <SupabaseGuideView />}
 
               {view === 'config' && (
                 <SettingsView
                   preferences={preferences}
+                  caseCount={cases.length}
+                  installmentCount={installments.length}
                   saving={saving}
                   onSave={handleSavePreferences}
+                  onDeleteAllData={handleDeleteAllData}
                 />
               )}
             </>

@@ -27,6 +27,7 @@ export function AlertsView({
   onTogglePaid,
 }: AlertsViewProps) {
   const [tab, setTab] = useState<AlertTab>('atencao');
+  const [search, setSearch] = useState('');
 
   const caseById = useMemo(() => {
     const map = new Map<string, LegalCase>();
@@ -58,21 +59,30 @@ export function AlertsView({
   }, [installments, alertDaysAhead]);
 
   const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase();
     return installments
       .filter((inst) => {
         const level = classifyAlert(inst, alertDaysAhead);
-        if (tab === 'atencao') return level === 'vencida' || level === 'hoje' || level === 'proxima';
-        if (tab === 'vencidas') return level === 'vencida';
-        if (tab === 'proximas') return level === 'hoje' || level === 'proxima';
-        if (tab === 'abertas') return level !== 'paga';
-        return level === 'paga';
+        if (tab === 'atencao' && !(level === 'vencida' || level === 'hoje' || level === 'proxima')) {
+          return false;
+        }
+        if (tab === 'vencidas' && level !== 'vencida') return false;
+        if (tab === 'proximas' && !(level === 'hoje' || level === 'proxima')) return false;
+        if (tab === 'abertas' && level === 'paga') return false;
+        if (tab === 'pagas' && level !== 'paga') return false;
+        if (!term) return true;
+        return (
+          inst.clientName.toLowerCase().includes(term) ||
+          inst.label.toLowerCase().includes(term) ||
+          (inst.processNumber || '').toLowerCase().includes(term)
+        );
       })
       .sort((a, b) =>
         tab === 'pagas'
           ? (b.paidAt || b.dueDate).localeCompare(a.paidAt || a.dueDate)
           : a.dueDate.localeCompare(b.dueDate),
       );
-  }, [installments, alertDaysAhead, tab]);
+  }, [installments, alertDaysAhead, tab, search]);
 
   const filteredTotal = useMemo(
     () => filtered.reduce((sum, i) => sum + i.amount, 0),
@@ -80,7 +90,7 @@ export function AlertsView({
   );
 
   const tabs: Array<{ id: AlertTab; label: string; count: number }> = [
-    { id: 'atencao', label: 'Atenção', count: counts.atencao },
+    { id: 'atencao', label: 'Atenção imediata', count: counts.atencao },
     { id: 'vencidas', label: 'Vencidas', count: counts.vencidas },
     { id: 'proximas', label: `Próx. ${alertDaysAhead}d`, count: counts.proximas },
     { id: 'abertas', label: 'Em aberto', count: counts.abertas },
@@ -88,52 +98,65 @@ export function AlertsView({
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div className="print-only border-b border-slate-300 pb-3 mb-4">
-        <h2 className="text-xl font-bold text-slate-900">JurisControle — Relatório de Vencimentos</h2>
+        <h2 className="text-xl font-bold text-slate-900">JurisControle — Atenção Imediata</h2>
         <p className="text-xs text-slate-600 mt-0.5">
           Gerado em {new Date().toLocaleDateString('pt-BR')} · Total na lista: {formatCurrency(filteredTotal)}
         </p>
       </div>
 
-      {/* Segmented filter tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
-        <div className="overflow-x-auto">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
-            {tabs.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  tab === item.id
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {item.label} <span className="font-mono opacity-75 ml-1 tabular-nums">{item.count}</span>
-              </button>
-            ))}
+      {/* Segmented filter tabs + busca rápida */}
+      <div className="space-y-3 no-print">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="overflow-x-auto -mx-1 px-1">
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+              {tabs.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    tab === item.id
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {item.label} <span className="font-mono opacity-75 ml-1 tabular-nums">{item.count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+            <p className="text-xs text-slate-600 tabular-nums">
+              Total:{' '}
+              <span className="font-mono font-semibold text-slate-900">
+                {formatCurrency(filteredTotal)}
+              </span>
+            </p>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              disabled={filtered.length === 0}
+              className="btn-soft-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 text-slate-600" />
+              Imprimir PDF
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-          <p className="text-xs text-slate-600 tabular-nums">
-            Total:{' '}
-            <span className="font-mono font-semibold text-slate-900">
-              {formatCurrency(filteredTotal)}
-            </span>
-          </p>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            disabled={filtered.length === 0}
-            className="btn-soft-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Printer className="w-3.5 h-3.5 text-slate-600" />
-            Imprimir PDF
-          </button>
-        </div>
+        {installments.length > 0 && (
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filtrar cliente, parcela ou número do processo..."
+            aria-label="Filtrar alertas"
+            className="w-full sm:max-w-md min-h-[42px] px-4 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+          />
+        )}
       </div>
 
       {/* Lista de parcelas / alertas */}

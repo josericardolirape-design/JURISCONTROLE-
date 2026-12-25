@@ -102,7 +102,7 @@ export interface UserPreference {
 
 export type AlertLevel = 'vencida' | 'hoje' | 'proxima' | 'a_vencer' | 'paga';
 
-export type AppView = 'painel' | 'processos' | 'novo' | 'alertas' | 'codigo' | 'config';
+export type AppView = 'processos' | 'atencao' | 'financeiro' | 'novo' | 'codigo' | 'config';
 
 export interface CaseFormDraft {
   clientName: string;

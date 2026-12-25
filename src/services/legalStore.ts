@@ -13,7 +13,6 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
-  addMonthsIso,
   buildInstallmentSchedule,
   generateProcessUrl,
   getTodayIso,
@@ -357,77 +356,26 @@ export async function saveUserPreferences(
   }
 }
 
-// Explicit user-triggered sample seeding (<= 3 cases) for immediate testing
-export async function seedExampleCases(uid: string): Promise<void> {
-  const today = getTodayIso();
-  const examples: Array<CaseFormDraft & { overdueOffset?: number }> = [
-    {
-      clientName: 'Mariana Alencar Costa',
-      clientCpf: '390.533.447-05',
-      clientAddress: 'Av. Paulista, 1578, Conj. 42, Bela Vista, São Paulo - SP, 01310-200',
-      clientPhone: '(11) 98742-1109',
-      causeType: 'Trabalhista',
-      processNumber: '1004821-45.2026.5.02.0014',
-      courtCode: 'TRT',
-      processUrl: generateProcessUrl('TRT', '1004821-45.2026.5.02.0014'),
-      customUrlLocked: false,
-      caseValue: 68500,
-      feeTotal: 9000,
-      downPayment: 3000,
-      downPaymentDate: addMonthsIso(today, -2),
-      downPaymentPaid: true,
-      installmentCount: 4,
-      firstInstallmentDate: addMonthsIso(today, -1),
-      status: 'Aguardando audiência',
-      notes: 'Audiência una agendada. Reclamação por horas extras e verbas rescisórias.',
-    },
-    {
-      clientName: 'Roberto Henrique Ferreira',
-      clientCpf: '529.982.247-25',
-      clientAddress: 'Rua Visconde de Pirajá, 414, Ipanema, Rio de Janeiro - RJ, 22410-002',
-      clientPhone: '(21) 99610-3348',
-      causeType: 'Cível',
-      processNumber: '0812490-18.2026.8.19.0001',
-      courtCode: 'TJRJ',
-      processUrl: generateProcessUrl('TJRJ', '0812490-18.2026.8.19.0001'),
-      customUrlLocked: false,
-      caseValue: 145000,
-      feeTotal: 15000,
-      downPayment: 3000,
-      downPaymentDate: today,
-      downPaymentPaid: false,
-      installmentCount: 6,
-      firstInstallmentDate: addMonthsIso(today, 1),
-      status: 'Em andamento',
-      notes: 'Ação de indenização contratual com pedido de tutela de urgência.',
-    },
-    {
-      clientName: 'Cláudia Mendonça Ribeiro',
-      clientCpf: '111.444.777-35',
-      clientAddress: 'Av. Boa Viagem, 3210, Apto 901, Recife - PE, 51020-000',
-      clientPhone: '(81) 98233-7741',
-      causeType: 'Previdenciário',
-      processNumber: '0029812-77.2026.8.17.2001',
-      courtCode: 'TJPE',
-      processUrl: generateProcessUrl('TJPE', '0029812-77.2026.8.17.2001'),
-      customUrlLocked: false,
-      caseValue: 92000,
-      feeTotal: 7500,
-      downPayment: 1500,
-      downPaymentDate: addMonthsIso(today, -1),
-      downPaymentPaid: true,
-      installmentCount: 5,
-      firstInstallmentDate: (() => {
-        const d = new Date(`${today}T00:00:00`);
-        d.setDate(d.getDate() + 3);
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      })(),
-      status: 'Em andamento',
-      notes: 'Revisão de benefício com cálculo atualizado anexado aos autos.',
-    },
+// Deletes all cases and installments belonging to the currently signed-in user in safe batched chunks
+export async function deleteAllLegalData(
+  cases: LegalCase[],
+  installments: Installment[],
+): Promise<void> {
+  const refs = [
+    ...installments.map((inst) => doc(db, 'installments', inst.id)),
+    ...cases.map((legalCase) => doc(db, 'cases', legalCase.id)),
   ];
 
-  for (const item of examples) {
-    await createCaseWithInstallments(uid, item);
+  const CHUNK_SIZE = 400;
+  try {
+    for (let i = 0; i < refs.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      for (const ref of refs.slice(i, i + CHUNK_SIZE)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'cases');
   }
 }

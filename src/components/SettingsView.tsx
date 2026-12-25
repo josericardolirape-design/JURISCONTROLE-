@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Save } from 'lucide-react';
+import { Save, Trash2 } from 'lucide-react';
 import { COURT_OPTIONS } from '../lib/legalUtils';
 import { SCHEMA_LIMITS, type UserPreference } from '../types/legal';
 
 interface SettingsViewProps {
   preferences: UserPreference | null;
+  caseCount: number;
+  installmentCount: number;
   saving: boolean;
   onSave: (prefs: {
     officeName: string;
@@ -12,14 +14,24 @@ interface SettingsViewProps {
     alertDaysAhead: number;
     defaultCourt: string;
   }) => Promise<void>;
+  onDeleteAllData: () => Promise<void>;
 }
 
-export function SettingsView({ preferences, saving, onSave }: SettingsViewProps) {
+export function SettingsView({
+  preferences,
+  caseCount,
+  installmentCount,
+  saving,
+  onSave,
+  onDeleteAllData,
+}: SettingsViewProps) {
   const [officeName, setOfficeName] = useState(preferences?.officeName ?? '');
   const [oabNumber, setOabNumber] = useState(preferences?.oabNumber ?? '');
   const [alertDaysAhead, setAlertDaysAhead] = useState(preferences?.alertDaysAhead ?? 7);
   const [defaultCourt, setDefaultCourt] = useState(preferences?.defaultCourt ?? 'TJSP');
   const [savedOk, setSavedOk] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   useEffect(() => {
     setOfficeName(preferences?.officeName ?? '');
@@ -132,6 +144,59 @@ export function SettingsView({ preferences, saving, onSave }: SettingsViewProps)
           <Save className="w-4 h-4" />
           {saving ? 'Salvando...' : 'Salvar preferências'}
         </button>
+      </div>
+
+      {/* Limpeza opcional dos registros salvos na conta */}
+      <div className="pt-5 border-t border-slate-100 space-y-3">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">Limpar registros salvos</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Remove todos os processos ({caseCount}) e parcelas ({installmentCount}) da sua conta para começar em branco.
+          </p>
+        </div>
+
+        {caseCount === 0 && installmentCount === 0 ? (
+          <p className="text-xs text-slate-500">Nenhum processo ou valor registrado no momento.</p>
+        ) : confirmClear ? (
+          <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-medium text-red-900">
+              Confirmar exclusão definitiva de {caseCount} processo{caseCount === 1 ? '' : 's'} e {installmentCount} parcela{installmentCount === 1 ? '' : 's'}?
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmClear(false)}
+                disabled={clearing}
+                className="btn-soft-3d min-h-[36px] px-3 py-1.5 text-xs font-medium cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={() => {
+                  setClearing(true);
+                  void onDeleteAllData().finally(() => {
+                    setClearing(false);
+                    setConfirmClear(false);
+                  });
+                }}
+                className="min-h-[36px] px-3.5 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-xl cursor-pointer disabled:opacity-60"
+              >
+                {clearing ? 'Limpando...' : 'Confirmar limpeza'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmClear(true)}
+            className="btn-soft-3d min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-700 hover:text-red-800 cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Apagar todos os processos e valores
+          </button>
+        )}
       </div>
     </form>
   );
