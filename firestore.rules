@@ -69,6 +69,23 @@ service cloud.firestore {
       return val is number && val >= 0 && val <= 1000000000;
     }
 
+    function isValidSplitsList(splits) {
+      return splits is list &&
+        splits.size() <= 10 &&
+        (
+          splits.size() == 0 ||
+          (
+            splits[0] is map &&
+            splits[0].keys().hasAll(['colleagueId', 'name', 'oabNumber', 'percentage']) &&
+            splits[0].keys().hasOnly(['colleagueId', 'name', 'oabNumber', 'percentage']) &&
+            isValidId(splits[0].colleagueId) &&
+            splits[0].name is string && splits[0].name.size() >= 1 && splits[0].name.size() <= 120 &&
+            splits[0].oabNumber is string && splits[0].oabNumber.size() <= 40 &&
+            splits[0].percentage is number && splits[0].percentage >= 0 && splits[0].percentage <= 100
+          )
+        );
+    }
+
     // --- Entity Validation Blueprints ---
     function isValidLegalCase(data) {
       return data.keys().hasAll([
@@ -161,6 +178,8 @@ service cloud.firestore {
         'dueDate',
         'paid',
         'paidAt',
+        'isSplit',
+        'splits',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -176,6 +195,30 @@ service cloud.firestore {
       isValidStrictDateString(data.dueDate) &&
       data.paid is bool &&
       isValidDateString(data.paidAt) &&
+      (!('isSplit' in data) || data.isSplit is bool) &&
+      (!('splits' in data) || isValidSplitsList(data.splits)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidColleague(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'name',
+        'oabNumber',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId',
+        'name',
+        'oabNumber',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+      data.oabNumber is string && data.oabNumber.size() <= 40 &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -291,15 +334,52 @@ service cloud.firestore {
             'amount',
             'dueDate',
             'label',
+            'isSplit',
+            'splits',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'amount',
+            'dueDate',
+            'label',
             'clientName',
             'processNumber',
             'paid',
             'paidAt',
+            'isSplit',
+            'splits',
             'updatedAt'
           ])
         );
 
       allow delete: if isSignedIn() && isValidId(installmentId) && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /colleagues/{colleagueId} (Private lawyer colleagues for splits) ---
+    match /colleagues/{colleagueId} {
+      allow get: if isSignedIn() && isValidId(colleagueId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(colleagueId) &&
+        isValidColleague(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(colleagueId) &&
+        isValidColleague(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'oabNumber',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(colleagueId) && existing().ownerId == request.auth.uid;
     }
 
     // --- Collection: /users/{userId} (Private lawyer preferences — no list) ---

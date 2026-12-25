@@ -1,4 +1,4 @@
-import type { AlertLevel, Installment, LegalCase } from '../types/legal';
+import type { AlertLevel, Installment, InstallmentSplit, LegalCase, ScheduleInterval } from '../types/legal';
 
 export interface CourtOption {
   code: string;
@@ -242,6 +242,16 @@ export function getTodayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function addDaysIso(baseIso: string, daysToAdd: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(baseIso)) return getTodayIso();
+  const [y, m, d] = baseIso.split('-').map(Number);
+  const target = new Date(y, m - 1, d + daysToAdd);
+  const ty = target.getFullYear();
+  const tm = String(target.getMonth() + 1).padStart(2, '0');
+  const td = String(target.getDate()).padStart(2, '0');
+  return `${ty}-${tm}-${td}`;
+}
+
 export function addMonthsIso(baseIso: string, monthsToAdd: number): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(baseIso)) return getTodayIso();
   const [y, m, d] = baseIso.split('-').map(Number);
@@ -252,6 +262,22 @@ export function addMonthsIso(baseIso: string, monthsToAdd: number): string {
   const tm = String(target.getMonth() + 1).padStart(2, '0');
   const td = String(target.getDate()).padStart(2, '0');
   return `${ty}-${tm}-${td}`;
+}
+
+export function addIntervalIso(baseIso: string, index: number, interval: ScheduleInterval): string {
+  if (index <= 0) return baseIso;
+  switch (interval) {
+    case 'semanal':
+      return addDaysIso(baseIso, 7 * index);
+    case 'quinzenal':
+      return addDaysIso(baseIso, 15 * index);
+    case 'bimestral':
+      return addMonthsIso(baseIso, 2 * index);
+    case 'trimestral':
+      return addMonthsIso(baseIso, 3 * index);
+    default:
+      return addMonthsIso(baseIso, index);
+  }
 }
 
 export function formatDateBr(iso: string): string {
@@ -341,11 +367,13 @@ export function buildInstallmentSchedule(params: {
   downPaymentPaid: boolean;
   installmentCount: number;
   firstInstallmentDate: string;
+  scheduleInterval?: ScheduleInterval;
 }): GeneratedInstallmentPreview[] {
   const list: GeneratedInstallmentPreview[] = [];
   const down = Math.max(0, Number(params.downPayment.toFixed(2)));
   const total = Math.max(0, Number(params.feeTotal.toFixed(2)));
   const count = Math.max(0, Math.min(60, Math.round(params.installmentCount)));
+  const interval = params.scheduleInterval ?? 'mensal';
 
   if (down > 0) {
     list.push({
@@ -362,7 +390,7 @@ export function buildInstallmentSchedule(params: {
   if (count > 0 && remaining > 0) {
     const baseCents = Math.floor((remaining * 100) / count);
     const leftoverCents = Math.round(remaining * 100) - baseCents * count;
-    const startIso = params.firstInstallmentDate || addMonthsIso(params.downPaymentDate || getTodayIso(), 1);
+    const startIso = params.firstInstallmentDate || addIntervalIso(params.downPaymentDate || getTodayIso(), 1, interval);
 
     for (let i = 0; i < count; i++) {
       const cents = baseCents + (i === count - 1 ? leftoverCents : 0);
@@ -371,13 +399,30 @@ export function buildInstallmentSchedule(params: {
         kind: 'parcela',
         number: i + 1,
         amount: cents / 100,
-        dueDate: addMonthsIso(startIso, i),
+        dueDate: addIntervalIso(startIso, i, interval),
         paid: false,
       });
     }
   }
 
   return list;
+}
+
+export function getSplitBreakdown(amount: number, splits?: InstallmentSplit[]): {
+  colleaguesPct: number;
+  colleaguesAmount: number;
+  lawyerPct: number;
+  lawyerAmount: number;
+} {
+  const list = splits ?? [];
+  const colleaguesPct = Math.min(
+    100,
+    Math.max(0, list.reduce((sum, s) => sum + (Number.isFinite(s.percentage) ? s.percentage : 0), 0)),
+  );
+  const colleaguesAmount = Number(((amount * colleaguesPct) / 100).toFixed(2));
+  const lawyerPct = Number(Math.max(0, 100 - colleaguesPct).toFixed(2));
+  const lawyerAmount = Number(Math.max(0, amount - colleaguesAmount).toFixed(2));
+  return { colleaguesPct, colleaguesAmount, lawyerPct, lawyerAmount };
 }
 
 export function safeExternalUrl(url: string): string | null {

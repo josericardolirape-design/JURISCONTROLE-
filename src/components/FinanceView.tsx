@@ -13,6 +13,7 @@ import {
   formatCurrency,
   formatDateBr,
   getAlertMeta,
+  getSplitBreakdown,
   safeExternalUrl,
 } from '../lib/legalUtils';
 import type { AppView, Installment, LegalCase } from '../types/legal';
@@ -458,6 +459,14 @@ export function FinanceView({
                                     </>
                                   )}
                                 </div>
+                                {inst.isSplit && inst.splits && inst.splits.length > 0 && (
+                                  <p className="mt-0.5 text-[11px] text-slate-600 tabular-nums">
+                                    Rateado ({inst.splits.map((s) => `${s.name} ${s.percentage}%`).join(', ')}) · Sua parte:{' '}
+                                    <span className="font-mono font-medium text-slate-800">
+                                      {formatCurrency(getSplitBreakdown(inst.amount, inst.splits).lawyerAmount)}
+                                    </span>
+                                  </p>
+                                )}
                               </div>
 
                               <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">

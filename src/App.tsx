@@ -8,32 +8,46 @@ import {
   Plus,
   Scale,
   Settings,
+  Users,
   Wallet,
 } from 'lucide-react';
 import { AlertsView } from './components/AlertsView';
 import { CaseDetailModal } from './components/CaseDetailModal';
 import { CaseFormView } from './components/CaseFormView';
 import { CasesView } from './components/CasesView';
+import { ColleaguesModal } from './components/ColleaguesManager';
 import { FinanceView } from './components/FinanceView';
 import { DocumentScannerModal } from './components/DocumentScannerModal';
 import { LoginView } from './components/LoginView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsView } from './components/SettingsView';
-import { auth } from './lib/firebase';
+import {
+  auth,
+  clearInitialAuthError,
+  getInitialAuthError,
+  redirectAuthReadyPromise,
+} from './lib/firebase';
 import { classifyAlert } from './lib/legalUtils';
 import {
   createCaseWithInstallments,
+  createColleague,
   deleteAllLegalData,
   deleteCaseWithInstallments,
+  deleteColleague,
   fetchAllLegalData,
   saveUserPreferences,
   toggleInstallmentPaid,
   updateCaseDetails,
+  updateColleague,
+  updateInstallmentFields,
 } from './services/legalStore';
 import type {
   AppView,
   CaseFormDraft,
+  Colleague,
+  CustomInstallmentDraft,
   Installment,
+  InstallmentSplit,
   LegalCase,
   UserPreference,
 } from './types/legal';
@@ -49,10 +63,12 @@ const VIEW_TITLES: Record<AppView, string> = {
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [initialAuthError, setInitialAuthError] = useState<string | null>(null);
 
   const [view, setView] = useState<AppView>('processos');
   const [cases, setCases] = useState<LegalCase[]>([]);
   const [installments, setInstallments] = useState<Installment[]>([]);
+  const [colleagues, setColleagues] = useState<Colleague[]>([]);
   const [preferences, setPreferences] = useState<UserPreference | null>(null);
 
   const [loadingData, setLoadingData] = useState(false);
@@ -64,6 +80,7 @@ export default function App() {
   const [editingCase, setEditingCase] = useState<LegalCase | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerCaseId, setScannerCaseId] = useState<string | null>(null);
+  const [colleaguesModalOpen, setColleaguesModalOpen] = useState(false);
 
   const alertDaysAhead = preferences?.alertDaysAhead ?? 7;
   const defaultCourt = preferences?.defaultCourt ?? 'TJSP';
@@ -76,11 +93,45 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
+    let active = true;
+    let firstAuthEvent = false;
+    let redirectDone = false;
+
+    const markReadyIfDone = () => {
+      if (!active || !firstAuthEvent || !redirectDone) return;
+      const err = getInitialAuthError();
+      if (err) {
+        setInitialAuthError(err);
+      }
       setAuthReady(true);
+    };
+
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (!active) return;
+      setUser(currentUser);
+      if (currentUser) {
+        setInitialAuthError(null);
+      }
+      firstAuthEvent = true;
+      markReadyIfDone();
     });
-    return unsubscribe;
+
+    const safetyTimer = window.setTimeout(() => {
+      redirectDone = true;
+      markReadyIfDone();
+    }, 4500);
+
+    void redirectAuthReadyPromise.finally(() => {
+      window.clearTimeout(safetyTimer);
+      redirectDone = true;
+      markReadyIfDone();
+    });
+
+    return () => {
+      active = false;
+      window.clearTimeout(safetyTimer);
+      unsubscribe();
+    };
   }, []);
 
   const loadData = useCallback(async (uid: string) => {
@@ -90,6 +141,7 @@ export default function App() {
       const result = await fetchAllLegalData(uid);
       setCases(result.cases);
       setInstallments(result.installments);
+      setColleagues(result.colleagues);
       setPreferences(result.preferences);
     } catch (err) {
       console.error(err);
@@ -104,6 +156,7 @@ export default function App() {
     if (!user) {
       setCases([]);
       setInstallments([]);
+      setColleagues([]);
       setPreferences(null);
       setSelectedCaseId(null);
       setEditingCase(null);
@@ -136,16 +189,27 @@ export default function App() {
     [installments, editingCase],
   );
 
-  async function handleSaveCase(draft: CaseFormDraft, regenerateSchedule: boolean) {
+  async function handleSaveCase(
+    draft: CaseFormDraft,
+    regenerateSchedule: boolean,
+    customSchedule: CustomInstallmentDraft[],
+  ) {
     if (!user) return;
     setSaving(true);
     setDataError(null);
     try {
       if (editingCase) {
-        await updateCaseDetails(user.uid, editingCase.id, draft, editingInstallments, regenerateSchedule);
+        await updateCaseDetails(
+          user.uid,
+          editingCase.id,
+          draft,
+          editingInstallments,
+          regenerateSchedule,
+          customSchedule,
+        );
         showToast('Processo atualizado com sucesso.');
       } else {
-        await createCaseWithInstallments(user.uid, draft);
+        await createCaseWithInstallments(user.uid, draft, customSchedule);
         showToast('Processo e parcelas cadastrados.');
       }
       setEditingCase(null);
@@ -157,6 +221,50 @@ export default function App() {
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleUpdateInstallment(
+    installmentId: string,
+    updates: {
+      dueDate: string;
+      amount: number;
+      label: string;
+      isSplit: boolean;
+      splits: InstallmentSplit[];
+    },
+  ) {
+    if (!user) return;
+    try {
+      await updateInstallmentFields(installmentId, updates);
+      await loadData(user.uid);
+      showToast('Parcela atualizada.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível atualizar a parcela.');
+      throw err;
+    }
+  }
+
+  async function handleCreateColleague(data: { name: string; oabNumber: string }): Promise<Colleague> {
+    if (!user) throw new Error('Sessão expirada');
+    const created = await createColleague(user.uid, data);
+    await loadData(user.uid);
+    showToast('Colega cadastrado.');
+    return created;
+  }
+
+  async function handleUpdateColleague(id: string, data: { name: string; oabNumber: string }) {
+    if (!user) return;
+    await updateColleague(id, data);
+    await loadData(user.uid);
+    showToast('Dados do colega atualizados.');
+  }
+
+  async function handleDeleteColleague(id: string) {
+    if (!user) return;
+    await deleteColleague(id);
+    await loadData(user.uid);
+    showToast('Colega removido.');
   }
 
   async function handleTogglePaid(inst: Installment, nextPaid: boolean) {
@@ -244,7 +352,15 @@ export default function App() {
   }
 
   if (!user) {
-    return <LoginView />;
+    return (
+      <LoginView
+        initialError={initialAuthError}
+        onDismissInitialError={() => {
+          clearInitialAuthError();
+          setInitialAuthError(null);
+        }}
+      />
+    );
   }
 
   const navItems: Array<{
@@ -325,6 +441,15 @@ export default function App() {
             >
               <Camera className="w-4 h-4 shrink-0" />
               <span>Digitalizar docs</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setColleaguesModalOpen(true)}
+              className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span>Colegas (rateio)</span>
             </button>
 
             <button
@@ -478,6 +603,7 @@ export default function App() {
               {view === 'novo' && (
                 <CaseFormView
                   defaultCourt={defaultCourt}
+                  colleagues={colleagues}
                   editingCase={editingCase}
                   editingInstallments={editingInstallments}
                   saving={saving}
@@ -485,6 +611,7 @@ export default function App() {
                     setEditingCase(null);
                     setView('processos');
                   }}
+                  onOpenColleaguesModal={() => setColleaguesModalOpen(true)}
                   onSubmit={handleSaveCase}
                 />
               )}
@@ -492,10 +619,14 @@ export default function App() {
               {view === 'config' && (
                 <SettingsView
                   preferences={preferences}
+                  colleagues={colleagues}
                   caseCount={cases.length}
                   installmentCount={installments.length}
                   saving={saving}
                   onSave={handleSavePreferences}
+                  onCreateColleague={handleCreateColleague}
+                  onUpdateColleague={handleUpdateColleague}
+                  onDeleteColleague={handleDeleteColleague}
                   onDeleteAllData={handleDeleteAllData}
                 />
               )}
@@ -539,15 +670,29 @@ export default function App() {
         <CaseDetailModal
           legalCase={selectedCase}
           installments={selectedInstallments}
+          colleagues={colleagues}
           alertDaysAhead={alertDaysAhead}
           onClose={() => setSelectedCaseId(null)}
           onEdit={openEditCaseForm}
           onDelete={handleDeleteCase}
           onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
+          onUpdateInstallment={handleUpdateInstallment}
           onScanDocument={(caseId) => {
             setSelectedCaseId(null);
             openScanner(caseId);
           }}
+          onOpenColleaguesModal={() => setColleaguesModalOpen(true)}
+        />
+      )}
+
+      {/* Janela de cadastro de colegas para rateio */}
+      {colleaguesModalOpen && (
+        <ColleaguesModal
+          colleagues={colleagues}
+          onCreate={handleCreateColleague}
+          onUpdate={handleUpdateColleague}
+          onDelete={handleDeleteColleague}
+          onClose={() => setColleaguesModalOpen(false)}
         />
       )}
 

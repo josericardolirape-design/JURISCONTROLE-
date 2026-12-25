@@ -2,9 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CalendarClock,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   RefreshCw,
   Save,
+  Users,
 } from 'lucide-react';
 import {
   addMonthsIso,
@@ -13,9 +16,9 @@ import {
   formatCnjNumber,
   formatCpf,
   formatCurrency,
-  formatDateBr,
   formatPhone,
   generateProcessUrl,
+  getSplitBreakdown,
   getTodayIso,
   inferCourtFromCnj,
   isValidCpf,
@@ -25,24 +28,40 @@ import {
 import {
   CASE_STATUSES,
   CAUSE_TYPES,
+  SCHEDULE_INTERVALS,
   SCHEMA_LIMITS,
   type CaseFormDraft,
   type CaseStatus,
   type CauseType,
+  type Colleague,
+  type CustomInstallmentDraft,
   type Installment,
+  type InstallmentSplit,
   type LegalCase,
+  type ScheduleInterval,
 } from '../types/legal';
+import { SplitEditor } from './SplitEditor';
 
 interface CaseFormViewProps {
   defaultCourt: string;
+  colleagues: Colleague[];
   editingCase: LegalCase | null;
   editingInstallments: Installment[];
   saving: boolean;
   onCancel: () => void;
-  onSubmit: (draft: CaseFormDraft, regenerateSchedule: boolean) => Promise<void>;
+  onOpenColleaguesModal: () => void;
+  onSubmit: (
+    draft: CaseFormDraft,
+    regenerateSchedule: boolean,
+    customSchedule: CustomInstallmentDraft[],
+  ) => Promise<void>;
 }
 
-function makeInitialDraft(defaultCourt: string, editingCase: LegalCase | null, editingInstallments: Installment[]): CaseFormDraft {
+function makeInitialDraft(
+  defaultCourt: string,
+  editingCase: LegalCase | null,
+  editingInstallments: Installment[],
+): CaseFormDraft {
   const today = getTodayIso();
   if (editingCase) {
     const firstParc = editingInstallments
@@ -65,6 +84,7 @@ function makeInitialDraft(defaultCourt: string, editingCase: LegalCase | null, e
       downPaymentPaid: editingCase.downPaymentPaid,
       installmentCount: editingCase.installmentCount,
       firstInstallmentDate: firstParc?.dueDate || addMonthsIso(today, 1),
+      scheduleInterval: 'mensal',
       status: editingCase.status,
       notes: editingCase.notes,
     };
@@ -88,17 +108,24 @@ function makeInitialDraft(defaultCourt: string, editingCase: LegalCase | null, e
     downPaymentPaid: true,
     installmentCount: 6,
     firstInstallmentDate: addMonthsIso(today, 1),
+    scheduleInterval: 'mensal',
     status: 'Em andamento',
     notes: '',
   };
 }
 
+function itemKey(item: Pick<CustomInstallmentDraft, 'kind' | 'number'>): string {
+  return `${item.kind}-${item.number}`;
+}
+
 export function CaseFormView({
   defaultCourt,
+  colleagues,
   editingCase,
   editingInstallments,
   saving,
   onCancel,
+  onOpenColleaguesModal,
   onSubmit,
 }: CaseFormViewProps) {
   const [draft, setDraft] = useState<CaseFormDraft>(() =>
@@ -107,13 +134,29 @@ export function CaseFormView({
   const [regenerateSchedule, setRegenerateSchedule] = useState(!editingCase);
   const [error, setError] = useState<string | null>(null);
 
+  // Ajustes individuais por parcela (datas personalizadas e rateio)
+  const [customDates, setCustomDates] = useState<Record<string, string>>({});
+  const [customSplits, setCustomSplits] = useState<
+    Record<string, { isSplit: boolean; splits: InstallmentSplit[] }>
+  >({});
+  const [expandedSplitKey, setExpandedSplitKey] = useState<string | null>(null);
+
+  // Rateio padrão para aplicar a todas as parcelas em 1 clique
+  const [defaultSplitEnabled, setDefaultSplitEnabled] = useState(false);
+  const [defaultSplits, setDefaultSplits] = useState<InstallmentSplit[]>([]);
+
   useEffect(() => {
     setDraft(makeInitialDraft(defaultCourt, editingCase, editingInstallments));
     setRegenerateSchedule(!editingCase);
     setError(null);
+    setCustomDates({});
+    setCustomSplits({});
+    setExpandedSplitKey(null);
+    setDefaultSplitEnabled(false);
+    setDefaultSplits([]);
   }, [defaultCourt, editingCase, editingInstallments]);
 
-  const schedulePreview = useMemo(
+  const baseSchedule = useMemo(
     () =>
       buildInstallmentSchedule({
         feeTotal: draft.feeTotal,
@@ -122,6 +165,7 @@ export function CaseFormView({
         downPaymentPaid: draft.downPaymentPaid,
         installmentCount: draft.installmentCount,
         firstInstallmentDate: draft.firstInstallmentDate,
+        scheduleInterval: draft.scheduleInterval,
       }),
     [
       draft.feeTotal,
@@ -130,13 +174,29 @@ export function CaseFormView({
       draft.downPaymentPaid,
       draft.installmentCount,
       draft.firstInstallmentDate,
+      draft.scheduleInterval,
     ],
   );
 
+  const mergedSchedule = useMemo<CustomInstallmentDraft[]>(() => {
+    return baseSchedule.map((item) => {
+      const k = itemKey(item);
+      const splitInfo = customSplits[k];
+      return {
+        ...item,
+        dueDate: customDates[k] || item.dueDate,
+        isSplit: splitInfo ? splitInfo.isSplit : false,
+        splits: splitInfo ? splitInfo.splits : [],
+      };
+    });
+  }, [baseSchedule, customDates, customSplits]);
+
   const previewTotal = useMemo(
-    () => schedulePreview.reduce((s, item) => s + item.amount, 0),
-    [schedulePreview],
+    () => mergedSchedule.reduce((s, item) => s + item.amount, 0),
+    [mergedSchedule],
   );
+
+  const hasCustomDates = Object.keys(customDates).length > 0;
 
   const cpfDigits = draft.clientCpf.replace(/\D/g, '');
   const cpfValid = cpfDigits.length === 11 && isValidCpf(draft.clientCpf);
@@ -177,6 +237,17 @@ export function CaseFormView({
     }));
   }
 
+  function applyDefaultSplitToAll() {
+    const next: Record<string, { isSplit: boolean; splits: InstallmentSplit[] }> = {};
+    for (const item of baseSchedule) {
+      next[itemKey(item)] = {
+        isSplit: defaultSplitEnabled && defaultSplits.length > 0,
+        splits: defaultSplitEnabled ? defaultSplits.map((s) => ({ ...s })) : [],
+      };
+    }
+    setCustomSplits(next);
+  }
+
   async function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -206,7 +277,20 @@ export function CaseFormView({
       return;
     }
 
-    await onSubmit(draft, regenerateSchedule);
+    // Valida se algum rateio ultrapassa 100%
+    if (regenerateSchedule) {
+      for (const item of mergedSchedule) {
+        if (item.isSplit) {
+          const sum = item.splits.reduce((s, r) => s + (r.percentage || 0), 0);
+          if (sum > 100) {
+            setError(`A soma do rateio em "${item.label}" ultrapassa 100% (${sum}%).`);
+            return;
+          }
+        }
+      }
+    }
+
+    await onSubmit(draft, regenerateSchedule, mergedSchedule);
   }
 
   return (
@@ -532,17 +616,76 @@ export function CaseFormView({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Periodicidade dos vencimentos
+                </label>
+                <select
+                  value={draft.scheduleInterval}
+                  onChange={(e) => {
+                    updateField('scheduleInterval', e.target.value as ScheduleInterval);
+                    setCustomDates({});
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                >
+                  {SCHEDULE_INTERVALS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
                   Vencimento da 1ª parcela
                 </label>
                 <input
                   type="date"
                   value={draft.firstInstallmentDate}
-                  onChange={(e) => updateField('firstInstallmentDate', e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                  onChange={(e) => {
+                    updateField('firstInstallmentDate', e.target.value);
+                    setCustomDates({});
+                  }}
+                  className="w-full sm:max-w-xs min-h-[44px] px-3.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
                 />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Você também pode alterar a data de cada parcela individualmente na coluna ao lado (ou depois de salvar).
+                </p>
               </div>
 
-              <div className="sm:col-span-2">
+              {/* Rateio padrão rápido */}
+              {(!editingCase || regenerateSchedule) && (
+                <div className="sm:col-span-2 pt-3 border-t border-slate-100 space-y-3">
+                  <SplitEditor
+                    amount={
+                      baseSchedule.find((i) => i.kind === 'parcela')?.amount ??
+                      baseSchedule[0]?.amount ??
+                      0
+                    }
+                    isSplit={defaultSplitEnabled}
+                    splits={defaultSplits}
+                    colleagues={colleagues}
+                    onChange={(nextSplit, nextList) => {
+                      setDefaultSplitEnabled(nextSplit);
+                      setDefaultSplits(nextList);
+                    }}
+                    onOpenColleaguesModal={onOpenColleaguesModal}
+                    checkboxLabel="Definir rateio padrão com colegas (pode personalizar por parcela)"
+                  />
+
+                  {defaultSplitEnabled && defaultSplits.length > 0 && baseSchedule.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={applyDefaultSplitToAll}
+                      className="btn-soft-3d min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-blue-700 cursor-pointer"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      Aplicar este rateio a todas as {baseSchedule.length} parcelas
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="sm:col-span-2 pt-2">
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
                   Observações do processo
                 </label>
@@ -578,51 +721,125 @@ export function CaseFormView({
           </section>
         </div>
 
-        {/* Coluna lateral: prévia ao vivo das parcelas */}
+        {/* Coluna lateral: prévia editável das parcelas (datas + rateio) */}
         <aside className="xl:col-span-5 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 xl:sticky xl:top-6">
           <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <CalendarClock className="w-4 h-4 text-blue-700" />
               <h2 className="font-display text-base font-semibold text-slate-900">
-                Prévia de vencimentos
+                Vencimentos e rateio
               </h2>
             </div>
-            <span className="text-xs font-mono text-slate-500 tabular-nums">
-              {schedulePreview.length} {schedulePreview.length === 1 ? 'lançamento' : 'lançamentos'}
-            </span>
+            <div className="flex items-center gap-2">
+              {hasCustomDates && (
+                <button
+                  type="button"
+                  onClick={() => setCustomDates({})}
+                  className="text-[11px] font-medium text-blue-700 hover:underline cursor-pointer"
+                >
+                  Restaurar datas
+                </button>
+              )}
+              <span className="text-xs font-mono text-slate-500 tabular-nums">
+                {mergedSchedule.length} {mergedSchedule.length === 1 ? 'item' : 'itens'}
+              </span>
+            </div>
           </div>
 
           {!regenerateSchedule && editingCase ? (
             <p className="py-6 text-sm text-slate-600">
-              As {editingInstallments.length} parcelas atuais serão preservadas sem alterar baixas já feitas. Marque a opção ao lado caso deseje gerar um novo cronograma.
+              As {editingInstallments.length} parcelas atuais serão preservadas sem alterar baixas já feitas. Para ajustar uma data ou rateio específico, abra o processo e clique em <strong>Editar</strong> na parcela desejada.
             </p>
-          ) : schedulePreview.length === 0 ? (
+          ) : mergedSchedule.length === 0 ? (
             <p className="py-8 text-sm text-slate-500 text-center">
-              Informe o valor total dos honorários, sinal ou número de parcelas para gerar automaticamente o calendário de pagamentos.
+              Informe o valor total dos honorários, sinal ou número de parcelas para gerar o calendário de pagamentos.
             </p>
           ) : (
             <>
-              <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100 pr-1">
-                {schedulePreview.map((item) => (
-                  <div
-                    key={`${item.kind}-${item.number}`}
-                    className="py-3 flex items-center justify-between gap-3 text-sm"
-                  >
-                    <div>
-                      <p className="font-medium text-slate-900">{item.label}</p>
-                      <p className="text-xs text-slate-500 font-mono tabular-nums">
-                        {formatDateBr(item.dueDate)}
-                        <span className="mx-1.5">·</span>
-                        <span className={item.paid ? 'text-emerald-700 font-sans font-medium' : 'font-sans'}>
-                          {item.paid ? 'Pago' : 'A vencer'}
+              <div className="max-h-[520px] overflow-y-auto divide-y divide-slate-100 pr-1">
+                {mergedSchedule.map((item) => {
+                  const k = itemKey(item);
+                  const isOpen = expandedSplitKey === k;
+                  const breakdown = getSplitBreakdown(item.amount, item.isSplit ? item.splits : []);
+                  return (
+                    <div key={k} className="py-3 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <p className="text-sm font-medium text-slate-900">{item.label}</p>
+                            <span
+                              className={`text-[11px] font-medium ${
+                                item.paid ? 'text-emerald-700' : 'text-slate-500'
+                              }`}
+                            >
+                              · {item.paid ? 'Pago' : 'A vencer'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="date"
+                              value={item.dueDate}
+                              onChange={(e) =>
+                                setCustomDates((prev) => ({ ...prev, [k]: e.target.value }))
+                              }
+                              aria-label={`Vencimento de ${item.label}`}
+                              className="min-h-[34px] px-2 py-1 text-xs font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:border-blue-600"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setExpandedSplitKey(isOpen ? null : k)}
+                              className={`min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg border cursor-pointer transition-colors ${
+                                item.isSplit
+                                  ? 'bg-blue-50 border-blue-200 text-blue-800'
+                                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              <Users className="w-3 h-3" />
+                              {item.isSplit ? `Rateado ${breakdown.colleaguesPct}%` : 'Rateio'}
+                              {isOpen ? (
+                                <ChevronUp className="w-3 h-3" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums shrink-0 pt-0.5">
+                          {formatCurrency(item.amount)}
                         </span>
-                      </p>
+                      </div>
+
+                      {item.isSplit && !isOpen && item.splits.length > 0 && (
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          {item.splits
+                            .map((s) => `${s.name}${s.oabNumber ? ` (${s.oabNumber})` : ''}: ${s.percentage}%`)
+                            .join(' · ')}{' '}
+                          · <span className="font-medium text-slate-800">Sua parte: {breakdown.lawyerPct}% ({formatCurrency(breakdown.lawyerAmount)})</span>
+                        </p>
+                      )}
+
+                      {isOpen && (
+                        <div className="pt-1">
+                          <SplitEditor
+                            amount={item.amount}
+                            isSplit={item.isSplit}
+                            splits={item.splits}
+                            colleagues={colleagues}
+                            onChange={(nextSplit, nextList) =>
+                              setCustomSplits((prev) => ({
+                                ...prev,
+                                [k]: { isSplit: nextSplit, splits: nextList },
+                              }))
+                            }
+                            onOpenColleaguesModal={onOpenColleaguesModal}
+                            checkboxLabel="Ratear esta parcela"
+                          />
+                        </div>
+                      )}
                     </div>
-                    <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
-                      {formatCurrency(item.amount)}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <div className="mt-4 pt-4 border-t border-slate-200 flex items-center justify-between text-sm">

@@ -5,6 +5,7 @@ import {
   formatCurrency,
   formatDateBr,
   getAlertMeta,
+  getSplitBreakdown,
   safeExternalUrl,
 } from '../lib/legalUtils';
 import type { Installment, LegalCase } from '../types/legal';
@@ -228,6 +229,19 @@ export function AlertsView({
                         </>
                       )}
                     </div>
+
+                    {inst.isSplit && inst.splits && inst.splits.length > 0 && (
+                      <p className="text-[11px] text-slate-600 tabular-nums">
+                        Rateado:{' '}
+                        {inst.splits
+                          .map((s) => `${s.name} ${s.percentage}%`)
+                          .join(', ')}{' '}
+                        · Sua parte:{' '}
+                        <span className="font-mono font-medium text-slate-800">
+                          {formatCurrency(getSplitBreakdown(inst.amount, inst.splits).lawyerAmount)}
+                        </span>
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">

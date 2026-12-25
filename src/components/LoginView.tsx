@@ -1,30 +1,71 @@
-import { useState } from 'react';
-import { BellRing, Camera, ExternalLink, Printer, Scale, ShieldCheck } from 'lucide-react';
-import { signInWithGoogle } from '../lib/firebase';
+import { useEffect, useState } from 'react';
+import {
+  BellRing,
+  Camera,
+  Check,
+  Copy,
+  ExternalLink,
+  Printer,
+  Scale,
+  ShieldCheck,
+} from 'lucide-react';
+import {
+  formatAuthErrorMessage,
+  getAuthErrorCode,
+  isEmbeddedBrowser,
+  signInWithGoogle,
+} from '../lib/firebase';
 
-export function LoginView() {
+interface LoginViewProps {
+  initialError?: string | null;
+  onDismissInitialError?: () => void;
+}
+
+export function LoginView({ initialError = null, onDismissInitialError }: LoginViewProps) {
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const inEmbeddedBrowser = isEmbeddedBrowser();
 
-  async function handleGoogleLogin() {
+  useEffect(() => {
+    if (initialError) {
+      setError(initialError);
+    }
+  }, [initialError]);
+
+  async function handleCopyUrl() {
+    const url = typeof window !== 'undefined' ? window.location.origin : '';
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 2500);
+    } catch {
+      // Clipboard pode não estar disponível em WebViews antigos
+    }
+  }
+
+  async function handleGoogleLogin(allowRedirect = true) {
     setLoading(true);
     setError(null);
+    onDismissInitialError?.();
     try {
-      await signInWithGoogle();
-    } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code: unknown }).code)
-          : '';
-      const msg = err instanceof Error ? err.message : 'Não foi possível iniciar sessão.';
-      if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
-        setError(
-          `Este endereço (${window.location.hostname}) ainda não está autorizado para login Google. Adicione-o em Firebase → Authentication → Configurações → Domínios autorizados.`,
-        );
-      } else if (!msg.includes('popup-closed-by-user') && code !== 'auth/popup-closed-by-user') {
-        setError('Não foi possível concluir o login com o Google. Tente novamente ou permita pop-ups.');
+      const res = await signInWithGoogle({ allowRedirect });
+      if (res.redirected) {
+        // Mantém estado de carregando enquanto o navegador redireciona para o Google
+        return;
       }
-    } finally {
+      setLoading(false);
+    } catch (err) {
+      const code = getAuthErrorCode(err);
+      const msg = err instanceof Error ? err.message : '';
+      if (
+        code !== 'auth/popup-closed-by-user' &&
+        code !== 'auth/cancelled-popup-request' &&
+        !msg.includes('popup-closed-by-user')
+      ) {
+        setError(formatAuthErrorMessage(err));
+      }
       setLoading(false);
     }
   }
@@ -95,15 +136,67 @@ export function LoginView() {
             </p>
           </div>
 
+          {inEmbeddedBrowser && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2.5 leading-relaxed">
+              <p>
+                Parece que você abriu o link dentro de outro aplicativo (como WhatsApp ou Instagram). Esses navegadores costumam bloquear ou repetir o login Google. Abra o endereço diretamente no <strong>Google Chrome</strong> ou <strong>Safari</strong>.
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleCopyUrl()}
+                className="btn-soft-3d min-h-[36px] px-3 py-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {copiedUrl ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    Endereço copiado
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-slate-600" />
+                    Copiar endereço
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
           {error && (
-            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800">
-              {error}
+            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 space-y-2.5 leading-relaxed">
+              <p>{error}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyUrl()}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-red-200 inline-flex items-center gap-1.5 text-xs font-semibold text-red-900 hover:bg-red-50/70 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {copiedUrl ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                      Link copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Copiar link
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleLogin(false)}
+                  disabled={loading}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-red-200 text-xs font-semibold text-red-900 hover:bg-red-50/70 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Tentar por janela
+                </button>
+              </div>
             </div>
           )}
 
           <button
             type="button"
-            onClick={() => void handleGoogleLogin()}
+            onClick={() => void handleGoogleLogin(true)}
             disabled={loading}
             className="btn-soft-3d w-full min-h-[48px] px-4 py-3 flex items-center justify-center gap-3 text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
           >

@@ -145,7 +145,7 @@
     },
     "Installment": {
       "title": "Installment",
-      "description": "Parcela de honorários vinculada a um processo jurídico.",
+      "description": "Parcela de honorários vinculada a um processo jurídico, com suporte opcional a rateio entre colegas.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -198,6 +198,14 @@
           "maxLength": 10,
           "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
+        "isSplit": {
+          "type": "boolean",
+          "description": "Indica se a parcela é rateada com colegas advogados."
+        },
+        "splits": {
+          "type": "array",
+          "description": "Lista limitada (máx. 10) de colegas e percentuais de rateio nesta parcela."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -219,6 +227,45 @@
         "dueDate",
         "paid",
         "paidAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Colleague": {
+      "title": "Colleague",
+      "description": "Cadastro privado de colega advogado (nome e OAB) para rateio de parcelas.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Nome completo do colega advogado."
+        },
+        "oabNumber": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Registro OAB do colega (ex.: OAB/PE 12.345)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "oabNumber",
         "createdAt",
         "updatedAt"
       ]
@@ -276,7 +323,11 @@
     },
     "/installments/{installmentId}": {
       "schema": { "$ref": "#/entities/Installment" },
-      "description": "Sinal e parcelas de honorários vinculados a um caso existente via caseId."
+      "description": "Sinal e parcelas de honorários vinculados a um caso existente via caseId, com rateio opcional."
+    },
+    "/colleagues/{colleagueId}": {
+      "schema": { "$ref": "#/entities/Colleague" },
+      "description": "Colegas advogados (nome e OAB) isolados por ownerId para rateio de honorários."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserPreference" },

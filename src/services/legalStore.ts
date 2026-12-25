@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -20,7 +21,10 @@ import {
 import {
   SCHEMA_LIMITS,
   type CaseFormDraft,
+  type Colleague,
+  type CustomInstallmentDraft,
   type Installment,
+  type InstallmentSplit,
   type LegalCase,
   type UserPreference,
 } from '../types/legal';
@@ -47,17 +51,43 @@ function sanitizeUrl(url: string): string {
   return SCHEMA_LIMITS.URL_PATTERN.test(trimmed) ? trimmed : '';
 }
 
+function sanitizeSplits(isSplit: boolean, splits?: InstallmentSplit[]): {
+  isSplit: boolean;
+  splits: InstallmentSplit[];
+} {
+  if (!isSplit || !Array.isArray(splits)) {
+    return { isSplit: false, splits: [] };
+  }
+  const clean = splits
+    .slice(0, SCHEMA_LIMITS.MAX_SPLITS)
+    .map((s) => ({
+      colleagueId: sanitizeString(s.colleagueId, 128).replace(/[^a-zA-Z0-9_\-]/g, ''),
+      name: sanitizeString(s.name, SCHEMA_LIMITS.MAX_CLIENT_NAME),
+      oabNumber: sanitizeString(s.oabNumber || '', SCHEMA_LIMITS.MAX_OAB),
+      percentage: Math.max(0, Math.min(100, Number((Number(s.percentage) || 0).toFixed(2)))),
+    }))
+    .filter((s) => s.colleagueId.length >= 1 && s.name.length >= 1 && s.percentage > 0);
+
+  return {
+    isSplit: clean.length > 0,
+    splits: clean,
+  };
+}
+
 export async function fetchAllLegalData(uid: string): Promise<{
   cases: LegalCase[];
   installments: Installment[];
+  colleagues: Colleague[];
   preferences: UserPreference | null;
 }> {
   const casesPath = 'cases';
   const instPath = 'installments';
+  const colleaguesPath = 'colleagues';
   const userPath = `users/${uid}`;
 
   let cases: LegalCase[] = [];
   let installments: Installment[] = [];
+  let colleagues: Colleague[] = [];
   let preferences: UserPreference | null = null;
 
   try {
@@ -81,6 +111,16 @@ export async function fetchAllLegalData(uid: string): Promise<{
   }
 
   try {
+    const colQ = query(collection(db, colleaguesPath), where('ownerId', '==', uid), limit(100));
+    const snap = await getDocs(colQ);
+    colleagues = snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<Colleague, 'id'>) }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colleaguesPath);
+  }
+
+  try {
     const prefSnap = await getDoc(doc(db, 'users', uid));
     if (prefSnap.exists()) {
       preferences = prefSnap.data() as UserPreference;
@@ -89,19 +129,70 @@ export async function fetchAllLegalData(uid: string): Promise<{
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 
-  return { cases, installments, preferences };
+  return { cases, installments, colleagues, preferences };
 }
 
-export async function createCaseWithInstallments(uid: string, draft: CaseFormDraft): Promise<string> {
+export async function createColleague(
+  uid: string,
+  data: { name: string; oabNumber: string },
+): Promise<Colleague> {
+  const id = makeSafeId('col');
+  const cleanName = sanitizeString(data.name, SCHEMA_LIMITS.MAX_CLIENT_NAME);
+  const cleanOab = sanitizeString(data.oabNumber, SCHEMA_LIMITS.MAX_OAB);
+  try {
+    await setDoc(doc(db, 'colleagues', id), {
+      ownerId: uid,
+      name: cleanName,
+      oabNumber: cleanOab,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { id, ownerId: uid, name: cleanName, oabNumber: cleanOab };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `colleagues/${id}`);
+  }
+}
+
+export async function updateColleague(
+  colleagueId: string,
+  data: { name: string; oabNumber: string },
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'colleagues', colleagueId), {
+      name: sanitizeString(data.name, SCHEMA_LIMITS.MAX_CLIENT_NAME),
+      oabNumber: sanitizeString(data.oabNumber, SCHEMA_LIMITS.MAX_OAB),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `colleagues/${colleagueId}`);
+  }
+}
+
+export async function deleteColleague(colleagueId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'colleagues', colleagueId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `colleagues/${colleagueId}`);
+  }
+}
+
+export async function createCaseWithInstallments(
+  uid: string,
+  draft: CaseFormDraft,
+  customSchedule?: CustomInstallmentDraft[],
+): Promise<string> {
   const caseId = makeSafeId('case');
-  const schedule = buildInstallmentSchedule({
-    feeTotal: draft.feeTotal,
-    downPayment: draft.downPayment,
-    downPaymentDate: draft.downPaymentDate,
-    downPaymentPaid: draft.downPaymentPaid,
-    installmentCount: draft.installmentCount,
-    firstInstallmentDate: draft.firstInstallmentDate,
-  });
+  const schedule =
+    customSchedule ??
+    buildInstallmentSchedule({
+      feeTotal: draft.feeTotal,
+      downPayment: draft.downPayment,
+      downPaymentDate: draft.downPaymentDate,
+      downPaymentPaid: draft.downPaymentPaid,
+      installmentCount: draft.installmentCount,
+      firstInstallmentDate: draft.firstInstallmentDate,
+      scheduleInterval: draft.scheduleInterval,
+    }).map((item) => ({ ...item, isSplit: false, splits: [] }));
 
   const cleanName = sanitizeString(draft.clientName, SCHEMA_LIMITS.MAX_CLIENT_NAME);
   const cleanProcessNumber = sanitizeString(draft.processNumber, SCHEMA_LIMITS.MAX_PROCESS_NUMBER);
@@ -141,6 +232,7 @@ export async function createCaseWithInstallments(uid: string, draft: CaseFormDra
   for (const item of schedule) {
     const instId = makeSafeId(item.kind === 'sinal' ? 'sinal' : `parc${item.number}`);
     const instRef = doc(db, 'installments', instId);
+    const splitPayload = sanitizeSplits(item.isSplit, item.splits);
     batch.set(instRef, {
       ownerId: uid,
       caseId,
@@ -153,6 +245,8 @@ export async function createCaseWithInstallments(uid: string, draft: CaseFormDra
       dueDate: item.dueDate,
       paid: Boolean(item.paid),
       paidAt: item.paid ? item.dueDate : '',
+      isSplit: splitPayload.isSplit,
+      splits: splitPayload.splits,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -172,6 +266,7 @@ export async function updateCaseDetails(
   draft: CaseFormDraft,
   existingInstallments: Installment[],
   regenerateSchedule: boolean,
+  customSchedule?: CustomInstallmentDraft[],
 ): Promise<void> {
   const cleanName = sanitizeString(draft.clientName, SCHEMA_LIMITS.MAX_CLIENT_NAME);
   const cleanProcessNumber = sanitizeString(draft.processNumber, SCHEMA_LIMITS.MAX_PROCESS_NUMBER);
@@ -210,16 +305,21 @@ export async function updateCaseDetails(
     for (const old of existingInstallments) {
       batch.delete(doc(db, 'installments', old.id));
     }
-    const schedule = buildInstallmentSchedule({
-      feeTotal: draft.feeTotal,
-      downPayment: draft.downPayment,
-      downPaymentDate: draft.downPaymentDate,
-      downPaymentPaid: draft.downPaymentPaid,
-      installmentCount: draft.installmentCount,
-      firstInstallmentDate: draft.firstInstallmentDate,
-    });
+    const schedule =
+      customSchedule ??
+      buildInstallmentSchedule({
+        feeTotal: draft.feeTotal,
+        downPayment: draft.downPayment,
+        downPaymentDate: draft.downPaymentDate,
+        downPaymentPaid: draft.downPaymentPaid,
+        installmentCount: draft.installmentCount,
+        firstInstallmentDate: draft.firstInstallmentDate,
+        scheduleInterval: draft.scheduleInterval,
+      }).map((item) => ({ ...item, isSplit: false, splits: [] }));
+
     for (const item of schedule) {
       const instId = makeSafeId(item.kind === 'sinal' ? 'sinal' : `parc${item.number}`);
+      const splitPayload = sanitizeSplits(item.isSplit, item.splits);
       batch.set(doc(db, 'installments', instId), {
         ownerId: uid,
         caseId,
@@ -232,6 +332,8 @@ export async function updateCaseDetails(
         dueDate: item.dueDate,
         paid: Boolean(item.paid),
         paidAt: item.paid ? item.dueDate : '',
+        isSplit: splitPayload.isSplit,
+        splits: splitPayload.splits,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -290,14 +392,23 @@ export async function toggleInstallmentPaid(
 
 export async function updateInstallmentFields(
   installmentId: string,
-  updates: { dueDate: string; amount: number; label: string },
+  updates: {
+    dueDate: string;
+    amount: number;
+    label: string;
+    isSplit?: boolean;
+    splits?: InstallmentSplit[];
+  },
 ): Promise<void> {
   const path = `installments/${installmentId}`;
+  const splitPayload = sanitizeSplits(Boolean(updates.isSplit), updates.splits);
   try {
     await updateDoc(doc(db, 'installments', installmentId), {
       dueDate: updates.dueDate,
       amount: clampMoney(updates.amount),
       label: sanitizeString(updates.label, SCHEMA_LIMITS.MAX_LABEL),
+      isSplit: splitPayload.isSplit,
+      splits: splitPayload.splits,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

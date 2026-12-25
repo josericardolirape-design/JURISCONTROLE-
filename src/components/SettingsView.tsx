@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Save, Trash2 } from 'lucide-react';
 import { COURT_OPTIONS } from '../lib/legalUtils';
-import { SCHEMA_LIMITS, type UserPreference } from '../types/legal';
+import { SCHEMA_LIMITS, type Colleague, type UserPreference } from '../types/legal';
+import { ColleaguesManager } from './ColleaguesManager';
 import { PWAInstallButton } from './PWAInstallButton';
 import { SupabaseGuideView } from './SupabaseGuideView';
 
-type SettingsTab = 'geral' | 'supabase';
+type SettingsTab = 'geral' | 'colegas' | 'supabase';
 
 interface SettingsViewProps {
   preferences: UserPreference | null;
+  colleagues: Colleague[];
   caseCount: number;
   installmentCount: number;
   saving: boolean;
@@ -18,15 +20,22 @@ interface SettingsViewProps {
     alertDaysAhead: number;
     defaultCourt: string;
   }) => Promise<void>;
+  onCreateColleague: (data: { name: string; oabNumber: string }) => Promise<Colleague>;
+  onUpdateColleague: (id: string, data: { name: string; oabNumber: string }) => Promise<void>;
+  onDeleteColleague: (id: string) => Promise<void>;
   onDeleteAllData: () => Promise<void>;
 }
 
 export function SettingsView({
   preferences,
+  colleagues,
   caseCount,
   installmentCount,
   saving,
   onSave,
+  onCreateColleague,
+  onUpdateColleague,
+  onDeleteColleague,
   onDeleteAllData,
 }: SettingsViewProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('geral');
@@ -56,33 +65,55 @@ export function SettingsView({
   return (
     <div className="space-y-5">
       {/* Navegação interna de Configurações */}
-      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl no-print">
-        <button
-          type="button"
-          onClick={() => setActiveTab('geral')}
-          className={`min-h-[38px] px-4 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeTab === 'geral'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          Geral
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('supabase')}
-          className={`min-h-[38px] px-4 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeTab === 'supabase'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          Supabase / Vercel
-        </button>
+      <div className="overflow-x-auto -mx-1 px-1 no-print">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+          <button
+            type="button"
+            onClick={() => setActiveTab('geral')}
+            className={`min-h-[38px] px-4 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'geral'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Geral
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('colegas')}
+            className={`min-h-[38px] px-4 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'colegas'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Colegas ({colleagues.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('supabase')}
+            className={`min-h-[38px] px-4 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'supabase'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Supabase / Vercel
+          </button>
+        </div>
       </div>
 
       {activeTab === 'supabase' ? (
         <SupabaseGuideView />
+      ) : activeTab === 'colegas' ? (
+        <div className="max-w-xl">
+          <ColleaguesManager
+            colleagues={colleagues}
+            onCreate={onCreateColleague}
+            onUpdate={onUpdateColleague}
+            onDelete={onDeleteColleague}
+          />
+        </div>
       ) : (
         <form
           onSubmit={(e) => void handleSubmit(e)}

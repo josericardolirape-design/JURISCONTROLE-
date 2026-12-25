@@ -25,6 +25,16 @@ export type CaseStatus = (typeof CASE_STATUSES)[number];
 
 export type InstallmentKind = 'sinal' | 'parcela';
 
+export type ScheduleInterval = 'mensal' | 'quinzenal' | 'semanal' | 'bimestral' | 'trimestral';
+
+export const SCHEDULE_INTERVALS: Array<{ id: ScheduleInterval; label: string }> = [
+  { id: 'mensal', label: 'Mensal (todo mês)' },
+  { id: 'quinzenal', label: 'Quinzenal (15 dias)' },
+  { id: 'semanal', label: 'Semanal (7 dias)' },
+  { id: 'bimestral', label: 'Bimestral (2 meses)' },
+  { id: 'trimestral', label: 'Trimestral (3 meses)' },
+];
+
 // Validation constants synced verbatim with firebase-blueprint.json
 export const SCHEMA_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_\-]+$/,
@@ -46,9 +56,26 @@ export const SCHEMA_LIMITS = {
   MAX_OAB: 40,
   MAX_MONEY: 1000000000,
   MAX_INSTALLMENTS: 60,
+  MAX_SPLITS: 10,
   MIN_ALERT_DAYS: 1,
   MAX_ALERT_DAYS: 60,
 } as const;
+
+export interface Colleague {
+  id: string;
+  ownerId: string;
+  name: string;
+  oabNumber: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface InstallmentSplit {
+  colleagueId: string;
+  name: string;
+  oabNumber: string;
+  percentage: number;
+}
 
 export interface LegalCase {
   id: string;
@@ -86,6 +113,8 @@ export interface Installment {
   dueDate: string;
   paid: boolean;
   paidAt: string;
+  isSplit?: boolean;
+  splits?: InstallmentSplit[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -104,6 +133,17 @@ export type AlertLevel = 'vencida' | 'hoje' | 'proxima' | 'a_vencer' | 'paga';
 
 export type AppView = 'processos' | 'atencao' | 'financeiro' | 'novo' | 'config';
 
+export interface CustomInstallmentDraft {
+  label: string;
+  kind: InstallmentKind;
+  number: number;
+  amount: number;
+  dueDate: string;
+  paid: boolean;
+  isSplit: boolean;
+  splits: InstallmentSplit[];
+}
+
 export interface CaseFormDraft {
   clientName: string;
   clientCpf: string;
@@ -121,6 +161,7 @@ export interface CaseFormDraft {
   downPaymentPaid: boolean;
   installmentCount: number;
   firstInstallmentDate: string;
+  scheduleInterval: ScheduleInterval;
   status: CaseStatus;
   notes: string;
 }
