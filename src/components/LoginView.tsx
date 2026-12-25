@@ -12,9 +12,17 @@ export function LoginView() {
     try {
       await signInWithGoogle();
     } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
       const msg = err instanceof Error ? err.message : 'Não foi possível iniciar sessão.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setError('Não foi possível concluir o login com o Google. Verifique se pop-ups estão permitidos.');
+      if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        setError(
+          `Este endereço (${window.location.hostname}) ainda não está autorizado para login Google. Adicione-o em Firebase → Authentication → Configurações → Domínios autorizados.`,
+        );
+      } else if (!msg.includes('popup-closed-by-user') && code !== 'auth/popup-closed-by-user') {
+        setError('Não foi possível concluir o login com o Google. Tente novamente ou permita pop-ups.');
       }
     } finally {
       setLoading(false);

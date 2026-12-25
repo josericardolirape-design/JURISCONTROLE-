@@ -1,9 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   type User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
@@ -33,20 +35,49 @@ onAuthStateChanged(auth, (user: User | null) => {
   }
 });
 
+// Captura resultado caso o login no celular tenha usado redirecionamento
+void getRedirectResult(auth)
+  .then((result) => {
+    if (!result) return;
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedDriveAccessToken = credential.accessToken;
+      cachedDriveEmail = result.user.email ?? null;
+    }
+  })
+  .catch(() => {
+    // Erros de redirect são tratados silenciosamente no boot
+  });
+
 export async function signInWithGoogle(): Promise<{
-  user: User;
+  user: User | null;
   accessToken: string | null;
 }> {
-  const result = await signInWithPopup(auth, googleProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (credential?.accessToken) {
-    cachedDriveAccessToken = credential.accessToken;
-    cachedDriveEmail = result.user.email ?? null;
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedDriveAccessToken = credential.accessToken;
+      cachedDriveEmail = result.user.email ?? null;
+    }
+    return {
+      user: result.user,
+      accessToken: cachedDriveAccessToken,
+    };
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code: unknown }).code)
+        : '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return { user: null, accessToken: null };
+    }
+    throw err;
   }
-  return {
-    user: result.user,
-    accessToken: cachedDriveAccessToken,
-  };
 }
 
 export async function authorizeGoogleDrive(loginHint?: string): Promise<{
