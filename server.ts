@@ -12,6 +12,16 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const MAX_AUDIO_BASE64_LENGTH = 26 * 1024 * 1024; // ~19 MB de áudio binário
 
+// Cliente padrão para leitura multimodal de documentos (PDF/imagem)
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
 // Transcrição de áudio requer v1beta (SDK >= 3.0 usa v1 por padrão).
 const audioAi = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -22,6 +32,14 @@ const audioAi = new GoogleGenAI({
     },
   },
 });
+
+const ALLOWED_DOC_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
+function formatCpfDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length !== 11) return '';
+  return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9, 11)}`;
+}
 
 const MIME_MAP: Record<string, string> = {
   'audio/webm': 'audio/webm',
@@ -142,9 +160,117 @@ async function startServer() {
     }
   });
 
+  app.post('/api/identify-document', async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(500).json({
+          error: 'Leitura automática indisponível neste servidor: chave da API não configurada.',
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as { fileBase64?: unknown; mimeType?: unknown; fileName?: unknown };
+      if (typeof body.fileBase64 !== 'string' || !body.fileBase64.trim()) {
+        res.status(400).json({ error: 'Arquivo não enviado para identificação.' });
+        return;
+      }
+
+      const cleanBase64 = body.fileBase64.replace(/^data:[^;]+;base64,/i, '').trim();
+      if (!cleanBase64 || cleanBase64.length > MAX_AUDIO_BASE64_LENGTH) {
+        res.status(400).json({ error: 'Arquivo muito grande para leitura automática.' });
+        return;
+      }
+
+      const rawMime = typeof body.mimeType === 'string'
+        ? body.mimeType.split(';')[0].trim().toLowerCase()
+        : 'application/pdf';
+      const fileName = typeof body.fileName === 'string' ? body.fileName.slice(0, 120) : '';
+
+      const isPdf = rawMime === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf');
+      const isImage = ALLOWED_DOC_IMAGE_MIMES.has(rawMime);
+
+      if (!isPdf && !isImage) {
+        res.status(400).json({
+          error: 'Envie imagem (JPG, PNG, WebP) ou PDF para identificação automática.',
+        });
+        return;
+      }
+
+      const mediaBlock = isPdf
+        ? { type: 'document' as const, mime_type: 'application/pdf', data: cleanBase64 }
+        : { type: 'image' as const, mime_type: rawMime, data: cleanBase64 };
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: [
+          mediaBlock,
+          {
+            type: 'text',
+            text:
+              `Analise este documento jurídico brasileiro${fileName ? ` (nome do arquivo: "${fileName}")` : ''}. ` +
+              'Identifique o titular principal do documento (cliente/pessoa física ou empresa), o CPF (apenas se aparecer claramente no documento; não invente números), ' +
+              'o tipo de documento (ex.: RG / Identidade, CNH, CPF, Comprovante de residência, Procuração, Contrato, Comprovante de pagamento, Petição / Decisão, Print de WhatsApp, Certidão, Outro), ' +
+              'um resumo objetivo em 1 frase curta em português do Brasil (máx. 180 caracteres) e o nível de confiança da leitura (alta, media ou baixa). ' +
+              'Se o documento estiver ilegível ou não tiver nome/CPF, deixe detectedName e detectedCpf vazios e use confiança "baixa".',
+          },
+        ],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              detectedName: { type: 'string', description: 'Nome completo principal identificado no documento ou string vazia.' },
+              detectedCpf: { type: 'string', description: 'CPF no formato 000.000.000-00 se legível, ou string vazia.' },
+              documentType: { type: 'string', description: 'Categoria curta do documento em português.' },
+              summary: { type: 'string', description: 'Resumo curto em 1 frase em português do Brasil.' },
+              confidence: { type: 'string', enum: ['alta', 'media', 'baixa'] },
+            },
+            required: ['detectedName', 'detectedCpf', 'documentType', 'summary', 'confidence'],
+          },
+        },
+        generation_config: { thinking_level: 'low' },
+        store: false,
+      });
+
+      const rawText = (interaction.output_text ?? '').trim();
+      if (!rawText) {
+        res.status(422).json({ error: 'Não foi possível ler os dados deste documento.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText) as {
+        detectedName?: unknown;
+        detectedCpf?: unknown;
+        documentType?: unknown;
+        summary?: unknown;
+        confidence?: unknown;
+      };
+
+      const confidence =
+        parsed.confidence === 'alta' || parsed.confidence === 'media' || parsed.confidence === 'baixa'
+          ? parsed.confidence
+          : 'baixa';
+
+      res.json({
+        detectedName: typeof parsed.detectedName === 'string' ? parsed.detectedName.trim().slice(0, 120) : '',
+        detectedCpf: typeof parsed.detectedCpf === 'string' ? formatCpfDigits(parsed.detectedCpf) : '',
+        documentType:
+          typeof parsed.documentType === 'string' && parsed.documentType.trim()
+            ? parsed.documentType.trim().slice(0, 60)
+            : 'Documento',
+        summary: typeof parsed.summary === 'string' ? parsed.summary.trim().slice(0, 300) : '',
+        confidence,
+      });
+    } catch (err) {
+      const { status, message } = getFriendlyApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

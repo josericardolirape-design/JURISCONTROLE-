@@ -12,10 +12,12 @@
     background-color: #ffffff;
     color: #0f172a;
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
   body {
     background-color: #ffffff;
+    overflow-x: clip;
   }
 
   h1, h2, h3, .font-display {
@@ -125,6 +127,15 @@
 /* Safe-area padding for mobile devices with home indicator */
 .safe-bottom {
   padding-bottom: max(0.45rem, env(safe-area-inset-bottom));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 .print-only {

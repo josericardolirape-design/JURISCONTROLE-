@@ -131,6 +131,10 @@ export async function transcribeAudioBlob(blob: Blob, mimeType?: string): Promis
     throw new Error('Sem conexão com o servidor de transcrição. O áudio foi salvo neste aparelho.');
   }
 
+  if (response.status === 413) {
+    throw new Error('Áudio muito grande para transcrição online. Grave trechos mais curtos (até ~3 minutos).');
+  }
+
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
     throw new Error('Servidor de transcrição indisponível neste endereço. O áudio continua salvo.');

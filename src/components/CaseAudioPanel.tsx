@@ -532,7 +532,7 @@ export function CaseAudioPanel({
                 key={audio.id}
                 className="border border-slate-200 rounded-xl px-3.5 py-3 space-y-2 bg-white"
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     {editingTitleId === audio.id ? (
                       <div className="flex items-center gap-1.5">
@@ -562,7 +562,7 @@ export function CaseAudioPanel({
                           setEditingTitleId(audio.id);
                           setTitleDraft(audio.title);
                         }}
-                        className="text-left text-sm font-medium text-slate-900 hover:text-blue-700 truncate max-w-full cursor-pointer"
+                        className="text-left text-sm font-medium text-slate-900 hover:text-blue-700 break-words max-w-full cursor-pointer"
                         title="Clique para renomear"
                       >
                         {audio.title}
@@ -576,7 +576,7 @@ export function CaseAudioPanel({
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => void handlePlay(audio)}

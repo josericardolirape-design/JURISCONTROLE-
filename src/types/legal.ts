@@ -57,6 +57,9 @@ export const SCHEMA_LIMITS = {
   MAX_OAB: 40,
   MAX_AUDIO_TITLE: 120,
   MAX_AUDIO_DURATION_SEC: 14400,
+  MAX_DOC_FILENAME: 180,
+  MAX_DOC_TYPE: 60,
+  MAX_DOC_SUMMARY: 300,
   MAX_MONEY: 1000000000,
   MAX_INSTALLMENTS: 60,
   MAX_SPLITS: 10,
@@ -165,9 +168,35 @@ export interface CaseAudio {
   updatedAt?: unknown;
 }
 
+export type DocumentConfidence = 'alta' | 'media' | 'baixa';
+export type DocumentMatchStatus = 'pendente' | 'arquivado';
+export type DocumentMatchMethod = 'nenhum' | 'cpf' | 'nome' | 'manual';
+
+export interface CaseDocument {
+  id: string;
+  ownerId: string;
+  caseId: string;
+  clientName: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  documentType: string;
+  detectedName: string;
+  detectedCpf: string;
+  summary: string;
+  confidence: DocumentConfidence;
+  matchStatus: DocumentMatchStatus;
+  matchMethod: DocumentMatchMethod;
+  driveFileId: string;
+  driveWebViewLink: string;
+  addedDate: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type AlertLevel = 'vencida' | 'hoje' | 'proxima' | 'a_vencer' | 'paga';
 
-export type AppView = 'processos' | 'clientes' | 'financeiro' | 'novo' | 'config';
+export type AppView = 'processos' | 'clientes' | 'biblioteca' | 'financeiro' | 'novo' | 'config';
 
 export type CaseDetailMode = 'processo' | 'financeiro';
 

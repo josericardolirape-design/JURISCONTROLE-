@@ -297,13 +297,13 @@ export function FinanceView({
             </button>
             <span className="text-xs text-slate-500">· {inst.label}</span>
           </div>
-          <p className="text-xs text-slate-500 tabular-nums">
+          <p className="text-xs text-slate-500 tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <span className="font-mono">{formatDateBr(inst.dueDate)}</span>
-            <span className="mx-1.5">·</span>
+            <span aria-hidden="true">·</span>
             <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
             {phone && (
               <>
-                <span className="mx-1.5">·</span>
+                <span aria-hidden="true">·</span>
                 <span className="font-mono">{phone}</span>
               </>
             )}
@@ -412,7 +412,7 @@ export function FinanceView({
 
       {/* 3 números claros e diretos (sem excesso de informação) */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 print-card">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 print-card">
           <p className="text-xs font-medium text-slate-500">Falta receber</p>
           <p className="mt-1 font-mono text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
             {formatCurrency(summary.totalPending)}
@@ -422,7 +422,7 @@ export function FinanceView({
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 print-card">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 print-card">
           <p className="text-xs font-medium text-slate-500">Já recebido</p>
           <p className="mt-1 font-mono text-2xl sm:text-3xl font-bold text-emerald-700 tabular-nums">
             {formatCurrency(summary.totalReceived)}
@@ -435,7 +435,7 @@ export function FinanceView({
         <button
           type="button"
           onClick={() => (summary.urgent.length > 0 ? onOpenAlertPopup() : setTab('atencao'))}
-          className={`text-left rounded-2xl p-5 border transition-colors cursor-pointer print-card ${
+          className={`text-left rounded-2xl p-4 sm:p-5 border transition-colors cursor-pointer print-card ${
             summary.overdueCount > 0
               ? 'bg-red-50/50 border-red-200 hover:bg-red-50'
               : summary.soonCount > 0
@@ -471,32 +471,30 @@ export function FinanceView({
 
       {/* Navegação interna simples + ações do departamento */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
-        <div className="overflow-x-auto -mx-1 px-1">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
-            {navTabs.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`min-h-[36px] px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  tab === item.id
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {item.label}
-                {typeof item.count === 'number' && (
-                  <span
-                    className={`font-mono ml-1.5 tabular-nums ${
-                      item.urgent ? 'text-red-700' : 'opacity-70'
-                    }`}
-                  >
-                    {item.count}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl w-full lg:w-auto">
+          {navTabs.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === item.id
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {item.label}
+              {typeof item.count === 'number' && (
+                <span
+                  className={`font-mono ml-1.5 tabular-nums ${
+                    item.urgent ? 'text-red-700' : 'opacity-70'
+                  }`}
+                >
+                  {item.count}
+                </span>
+              )}
+            </button>
+          ))}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -772,7 +770,7 @@ export function FinanceView({
                         return (
                           <div
                             key={`${row.key}-${entry.instId}`}
-                            className="px-4 sm:px-6 pl-10 sm:pl-12 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                            className="px-4 sm:px-6 pl-6 sm:pl-12 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                           >
                             <div className="min-w-0">
                               <button
@@ -809,31 +807,29 @@ export function FinanceView({
       {tab === 'parcelas' && (
         <section className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 no-print">
-            <div className="overflow-x-auto -mx-1 px-1">
-              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
-                {(
-                  [
-                    ['abertas', 'Em aberto'],
-                    ['vencidas', 'Vencidas'],
-                    ['proximas', `Próx. ${alertDaysAhead}d`],
-                    ['rateadas', 'Com rateio'],
-                    ['pagas', 'Pagas'],
-                  ] as Array<[ParcelasFilter, string]>
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setParcelasFilter(id)}
-                    className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer ${
-                      parcelasFilter === id
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl w-full sm:w-auto">
+              {(
+                [
+                  ['abertas', 'Em aberto'],
+                  ['vencidas', 'Vencidas'],
+                  ['proximas', `Próx. ${alertDaysAhead}d`],
+                  ['rateadas', 'Com rateio'],
+                  ['pagas', 'Pagas'],
+                ] as Array<[ParcelasFilter, string]>
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setParcelasFilter(id)}
+                  className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer ${
+                    parcelasFilter === id
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
 
             <div className="relative sm:w-72">

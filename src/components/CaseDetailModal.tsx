@@ -27,6 +27,7 @@ import {
 import type {
   CaseAudio,
   CaseDetailMode,
+  CaseDocument,
   CaseNote,
   Colleague,
   Installment,
@@ -35,6 +36,7 @@ import type {
   UserPreference,
 } from '../types/legal';
 import { CaseAudioPanel } from './CaseAudioPanel';
+import { CaseDocumentsPanel } from './CaseDocumentsPanel';
 import { CaseNotesPanel } from './CaseNotesPanel';
 import { SplitEditor } from './SplitEditor';
 import { WhatsAppIcon } from './WhatsAppIcon';
@@ -47,6 +49,8 @@ interface CaseDetailModalProps {
   colleagues: Colleague[];
   caseNotes: CaseNote[];
   caseAudios: CaseAudio[];
+  caseDocuments: CaseDocument[];
+  uploadingDriveDocIds: string[];
   alertDaysAhead: number;
   onClose: () => void;
   onSwitchMode: (mode: CaseDetailMode) => void;
@@ -56,6 +60,7 @@ interface CaseDetailModalProps {
     installments: Installment[],
     notes: CaseNote[],
     audios: CaseAudio[],
+    documents: CaseDocument[],
   ) => Promise<void>;
   onTogglePaid: (inst: Installment, nextPaid: boolean) => void;
   onUpdateInstallment: (
@@ -93,6 +98,10 @@ interface CaseDetailModalProps {
   onAudioActiveChange?: (active: boolean) => void;
   autoFocusAudios?: boolean;
   onScanDocument: (caseId: string) => void;
+  onUploadDocToDrive: (doc: CaseDocument) => Promise<void>;
+  onUnassignDocument: (doc: CaseDocument) => Promise<void>;
+  onDeleteDocument: (doc: CaseDocument) => Promise<void>;
+  onOpenLibrary: () => void;
   onOpenColleaguesModal: () => void;
 }
 
@@ -104,6 +113,8 @@ export function CaseDetailModal({
   colleagues,
   caseNotes,
   caseAudios,
+  caseDocuments,
+  uploadingDriveDocIds,
   alertDaysAhead,
   onClose,
   onSwitchMode,
@@ -122,6 +133,10 @@ export function CaseDetailModal({
   onAudioActiveChange,
   autoFocusAudios = false,
   onScanDocument,
+  onUploadDocToDrive,
+  onUnassignDocument,
+  onDeleteDocument,
+  onOpenLibrary,
   onOpenColleaguesModal,
 }: CaseDetailModalProps) {
   const audiosSectionRef = useRef<HTMLDivElement | null>(null);
@@ -218,7 +233,7 @@ export function CaseDetailModal({
   async function handleConfirmDelete() {
     setDeleting(true);
     try {
-      await onDelete(legalCase, sorted, sortedNotes, sortedAudios);
+      await onDelete(legalCase, sorted, sortedNotes, sortedAudios, caseDocuments);
       onClose();
     } finally {
       setDeleting(false);
@@ -392,7 +407,7 @@ export function CaseDetailModal({
                 Dados do cliente e processo
               </h3>
               <dl className="divide-y divide-slate-100 border border-slate-200 rounded-xl text-sm">
-                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3">
                   <dt className="text-slate-500">CPF</dt>
                   <dd className="flex items-center gap-2 font-mono text-slate-900 tabular-nums">
                     {legalCase.clientCpf || (
@@ -465,9 +480,9 @@ export function CaseDetailModal({
                     )}
                   </dd>
                 </div>
-                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3">
                   <dt className="text-slate-500">Processo (CNJ)</dt>
-                  <dd className="flex items-center gap-2 font-mono text-xs text-slate-900 tabular-nums">
+                  <dd className="flex items-center gap-2 font-mono text-xs text-slate-900 tabular-nums break-all">
                     {legalCase.processNumber || (
                       <span className="text-xs font-sans text-red-700">Não informado</span>
                     )}
@@ -476,7 +491,7 @@ export function CaseDetailModal({
                         type="button"
                         onClick={() => void copyText('cnj', legalCase.processNumber)}
                         aria-label="Copiar número do processo"
-                        className="no-print text-slate-400 hover:text-slate-800 cursor-pointer"
+                        className="no-print text-slate-400 hover:text-slate-800 shrink-0 cursor-pointer"
                       >
                         {copiedField === 'cnj' ? (
                           <Check className="w-3.5 h-3.5 text-emerald-700" />
@@ -487,9 +502,9 @@ export function CaseDetailModal({
                     )}
                   </dd>
                 </div>
-                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3">
                   <dt className="text-slate-500">Tipo / Tribunal / Status</dt>
-                  <dd className="text-xs text-slate-900 text-right">
+                  <dd className="text-xs text-slate-900 sm:text-right">
                     {legalCase.causeType} · {legalCase.courtCode} · {legalCase.status}
                   </dd>
                 </div>
@@ -523,7 +538,42 @@ export function CaseDetailModal({
               />
             </div>
 
-            {/* Resumo de áudios apenas no PDF final */}
+            {/* Documentos triados da Biblioteca vinculados ao processo */}
+            <CaseDocumentsPanel
+              documents={caseDocuments}
+              uploadingDriveDocIds={uploadingDriveDocIds}
+              onUploadToDrive={onUploadDocToDrive}
+              onUnassignDocument={onUnassignDocument}
+              onDeleteDocument={onDeleteDocument}
+              onOpenLibrary={() => {
+                onClose();
+                onOpenLibrary();
+              }}
+            />
+
+            {/* Resumo de documentos e áudios apenas no PDF final */}
+            {caseDocuments.length > 0 && (
+              <section className="print-only space-y-2">
+                <h3 className="text-xs font-semibold text-slate-500">
+                  Documentos anexados ({caseDocuments.length})
+                </h3>
+                <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100 text-xs">
+                  {caseDocuments.map((d) => (
+                    <li key={d.id} className="px-4 py-2 flex items-center justify-between gap-2">
+                      <span className="font-medium text-slate-900">
+                        {d.fileName}
+                        {d.documentType ? ` (${d.documentType})` : ''}
+                      </span>
+                      <span className="font-mono text-slate-600 tabular-nums">
+                        {formatDateBr(d.addedDate)}
+                        {d.driveWebViewLink ? ' · Google Drive' : ' · Biblioteca'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             {sortedAudios.length > 0 && (
               <section className="print-only space-y-2">
                 <h3 className="text-xs font-semibold text-slate-500">
@@ -683,7 +733,7 @@ export function CaseDetailModal({
                           </div>
                         ) : (
                           <>
-                            <div className="flex items-start justify-between gap-3">
+                            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5">
                               <div className="min-w-0">
                                 <p className="text-sm font-medium text-slate-900">{inst.label}</p>
                                 <p className="text-xs text-slate-500 mt-0.5">
@@ -692,29 +742,31 @@ export function CaseDetailModal({
                                   <span className={`font-medium ${meta.textClass}`}>{meta.label}</span>
                                 </p>
                               </div>
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
                                 <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
                                   {formatCurrency(inst.amount)}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => startEditInstallment(inst)}
-                                  aria-label={`Editar data ou rateio de ${inst.label}`}
-                                  className="no-print min-h-[34px] px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
-                                >
-                                  Editar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onTogglePaid(inst, !inst.paid)}
-                                  className={`no-print min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                                    inst.paid
-                                      ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                      : 'bg-emerald-700 text-white hover:bg-emerald-800'
-                                  }`}
-                                >
-                                  {inst.paid ? 'Reabrir' : 'Pagar'}
-                                </button>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditInstallment(inst)}
+                                    aria-label={`Editar data ou rateio de ${inst.label}`}
+                                    className="no-print min-h-[34px] px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                                  >
+                                    Editar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onTogglePaid(inst, !inst.paid)}
+                                    className={`no-print min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                      inst.paid
+                                        ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                        : 'bg-emerald-700 text-white hover:bg-emerald-800'
+                                    }`}
+                                  >
+                                    {inst.paid ? 'Reabrir' : 'Pagar'}
+                                  </button>
+                                </div>
                               </div>
                             </div>
 
@@ -751,7 +803,7 @@ export function CaseDetailModal({
           {confirmDelete ? (
             <div className="w-full flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-red-700">
-                Excluir processo, {sorted.length} parcelas, notas e áudios?
+                Excluir processo, {sorted.length} parcelas, notas, áudios e {caseDocuments.length} docs?
               </span>
               <div className="flex items-center gap-2">
                 <button

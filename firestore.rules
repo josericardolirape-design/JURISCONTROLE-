@@ -290,6 +290,67 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidCaseDocument(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'caseId',
+        'clientName',
+        'fileName',
+        'mimeType',
+        'sizeBytes',
+        'documentType',
+        'detectedName',
+        'detectedCpf',
+        'summary',
+        'confidence',
+        'matchStatus',
+        'matchMethod',
+        'driveFileId',
+        'driveWebViewLink',
+        'addedDate',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId',
+        'caseId',
+        'clientName',
+        'fileName',
+        'mimeType',
+        'sizeBytes',
+        'documentType',
+        'detectedName',
+        'detectedCpf',
+        'summary',
+        'confidence',
+        'matchStatus',
+        'matchMethod',
+        'driveFileId',
+        'driveWebViewLink',
+        'addedDate',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      data.caseId is string && data.caseId.size() <= 128 &&
+      data.clientName is string && data.clientName.size() <= 120 &&
+      data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+      data.mimeType is string && data.mimeType.size() <= 80 &&
+      data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 200000000 &&
+      data.documentType is string && data.documentType.size() <= 60 &&
+      data.detectedName is string && data.detectedName.size() <= 120 &&
+      isValidOptionalCpf(data.detectedCpf) &&
+      data.summary is string && data.summary.size() <= 300 &&
+      data.confidence is string && data.confidence in ['alta', 'media', 'baixa'] &&
+      data.matchStatus is string && data.matchStatus in ['pendente', 'arquivado'] &&
+      data.matchMethod is string && data.matchMethod in ['nenhum', 'cpf', 'nome', 'manual'] &&
+      data.driveFileId is string && data.driveFileId.size() <= 128 &&
+      isValidProcessUrl(data.driveWebViewLink) &&
+      isValidStrictDateString(data.addedDate) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     function isValidColleague(data) {
       return data.keys().hasAll([
         'ownerId',
@@ -523,6 +584,75 @@ service cloud.firestore {
         );
 
       allow delete: if isSignedIn() && isValidId(audioId) && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /caseDocuments/{docId} (Document library inbox & triaged case files) ---
+    match /caseDocuments/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(docId) &&
+        isValidCaseDocument(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().matchStatus == 'pendente' && incoming().caseId == '') ||
+          (
+            incoming().matchStatus == 'arquivado' &&
+            isValidId(incoming().caseId) &&
+            exists(/databases/$(database)/documents/cases/$(incoming().caseId)) &&
+            get(/databases/$(database)/documents/cases/$(incoming().caseId)).data.ownerId == request.auth.uid
+          )
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(docId) &&
+        isValidCaseDocument(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().matchStatus == 'pendente' && incoming().caseId == '') ||
+          (
+            incoming().matchStatus == 'arquivado' &&
+            isValidId(incoming().caseId) &&
+            exists(/databases/$(database)/documents/cases/$(incoming().caseId)) &&
+            get(/databases/$(database)/documents/cases/$(incoming().caseId)).data.ownerId == request.auth.uid
+          )
+        ) &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'caseId',
+            'clientName',
+            'matchStatus',
+            'matchMethod',
+            'driveFileId',
+            'driveWebViewLink',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'documentType',
+            'detectedName',
+            'detectedCpf',
+            'summary',
+            'confidence',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'driveFileId',
+            'driveWebViewLink',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fileName',
+            'documentType',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isSignedIn() && isValidId(docId) && existing().ownerId == request.auth.uid;
     }
 
     // --- Collection: /colleagues/{colleagueId} (Private lawyer colleagues for splits) ---

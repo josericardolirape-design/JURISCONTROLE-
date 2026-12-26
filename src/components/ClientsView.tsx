@@ -128,9 +128,9 @@ export function ClientsView({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar cliente por nome, CPF, telefone ou endereço..."
+            placeholder="Buscar nome, CPF, telefone ou endereço"
             aria-label="Buscar clientes"
-            className="w-full min-h-[46px] pl-12 pr-11 py-2 text-sm sm:text-base bg-white border border-slate-300 rounded-xl shadow-xs focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+            className="w-full min-h-[46px] pl-11 pr-10 py-2 text-sm sm:text-base bg-white border border-slate-300 rounded-xl shadow-xs focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
           />
           {search && (
             <button
@@ -144,21 +144,21 @@ export function ClientsView({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onOpenScanner(null)}
-            className="btn-soft-3d min-h-[46px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            className="btn-soft-3d min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer"
           >
-            <Camera className="w-4 h-4 text-blue-700" />
+            <Camera className="w-4 h-4 text-blue-700 shrink-0" />
             Digitalizar docs
           </button>
           <button
             type="button"
             onClick={onNewClient}
-            className="btn-primary-3d min-h-[46px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            className="btn-primary-3d min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             Novo cliente
           </button>
         </div>
@@ -276,15 +276,15 @@ export function ClientsView({
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 no-print">
                   {waUrl && (
                     <a
                       href={waUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="btn-emerald-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0"
+                      className="btn-emerald-3d min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
                     >
-                      <WhatsAppIcon className="w-4 h-4" />
+                      <WhatsAppIcon className="w-4 h-4 shrink-0" />
                       WhatsApp
                     </a>
                   )}
@@ -292,30 +292,30 @@ export function ClientsView({
                     type="button"
                     onClick={() => onOpenScanner(legalCase.id)}
                     title="Digitalizar documentos deste cliente"
-                    className="btn-soft-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                    className="btn-soft-3d min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
                   >
-                    <Camera className="w-3.5 h-3.5 text-blue-700" />
+                    <Camera className="w-3.5 h-3.5 text-blue-700 shrink-0" />
                     Docs
                   </button>
                   <button
                     type="button"
                     onClick={() => onSelectCase(legalCase)}
-                    className="btn-soft-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                    className="btn-soft-3d min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
                   >
-                    <FolderOpen className="w-3.5 h-3.5 text-slate-600" />
+                    <FolderOpen className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                     Processo
                   </button>
                   {legalCase.status !== 'Encerrado' && (
                     <button
                       type="button"
                       onClick={() => onEditCase(legalCase)}
-                      className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer border ${
+                      className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer border ${
                         missing.length > 0
                           ? 'bg-red-50 border-red-200 text-red-800 hover:bg-red-100'
                           : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <Pencil className="w-3.5 h-3.5" />
+                      <Pencil className="w-3.5 h-3.5 shrink-0" />
                       {missing.length > 0 ? 'Completar' : 'Editar'}
                     </button>
                   )}

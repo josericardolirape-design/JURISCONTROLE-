@@ -265,9 +265,9 @@ export function CasesView({
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Buscar cliente, CPF, telefone, nº do processo ou tribunal..."
+                  placeholder="Buscar nome, CPF, telefone ou CNJ"
                   aria-label="Buscar processos"
-                  className="w-full min-h-[46px] pl-12 pr-11 py-2 text-sm sm:text-base bg-white border border-slate-300 rounded-xl shadow-xs focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                  className="w-full min-h-[46px] pl-11 pr-10 py-2 text-sm sm:text-base bg-white border border-slate-300 rounded-xl shadow-xs focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
                 />
                 {search && (
                   <button
@@ -281,21 +281,21 @@ export function CasesView({
                 )}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={onOpenScanner}
-                  className="btn-soft-3d min-h-[46px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                  className="btn-soft-3d min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer"
                 >
-                  <Camera className="w-4 h-4 text-blue-700" />
+                  <Camera className="w-4 h-4 text-blue-700 shrink-0" />
                   Digitalizar docs
                 </button>
                 <button
                   type="button"
                   onClick={onNewCase}
-                  className="btn-primary-3d min-h-[46px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  className="btn-primary-3d min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-4 h-4 shrink-0" />
                   Novo processo
                 </button>
               </div>
@@ -303,34 +303,32 @@ export function CasesView({
 
             {/* Filtros de status em 1 clique + seletores compactos e ações */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-              <div className="overflow-x-auto -mx-1 px-1">
-                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
-                  {quickTabs.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setStatusFilter(item.id)}
-                      className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        statusFilter === item.id
-                          ? 'bg-white text-slate-900 shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {item.label}
-                      {typeof item.count === 'number' && (
-                        <span
-                          className={`font-mono ml-1 tabular-nums ${
-                            item.id === 'Com atraso' || item.id === 'Incompletos'
-                              ? 'text-red-700'
-                              : 'opacity-70'
-                          }`}
-                        >
-                          {item.count}
-                        </span>
-                      )}
-                    </button>
-                  ))}
-                </div>
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl w-full lg:w-auto">
+                {quickTabs.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setStatusFilter(item.id)}
+                    className={`min-h-[32px] px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      statusFilter === item.id
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {item.label}
+                    {typeof item.count === 'number' && (
+                      <span
+                        className={`font-mono ml-1 tabular-nums ${
+                          item.id === 'Com atraso' || item.id === 'Incompletos'
+                            ? 'text-red-700'
+                            : 'opacity-70'
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                ))}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -338,7 +336,7 @@ export function CasesView({
                   value={causeFilter}
                   onChange={(e) => setCauseFilter(e.target.value)}
                   aria-label="Filtrar por tipo da causa"
-                  className="min-h-[38px] px-3 py-1.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:border-blue-600"
+                  className="min-h-[38px] flex-1 sm:flex-none min-w-[140px] px-3 py-1.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:border-blue-600"
                 >
                   <option value="Todas">Todas as causas</option>
                   {CAUSE_TYPES.map((t) => (
@@ -626,24 +624,31 @@ export function CasesView({
                           ) : null}
                         </div>
 
-                        <div className="text-xs font-mono text-slate-500 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span>{c.clientCpf || 'CPF pendente'}</span>
+                        <div className="text-xs font-mono text-slate-500 tabular-nums space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span>{c.clientCpf || 'CPF pendente'}</span>
+                            {waPhone && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{waPhone}</span>
+                              </>
+                            )}
+                          </div>
                           {c.processNumber && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="truncate max-w-full">{c.processNumber}</span>
-                            </>
+                            <p className="break-all text-slate-600">{c.processNumber}</p>
                           )}
                         </div>
 
                         {missing.length > 0 && (
-                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-red-700">
-                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                            <span>Cadastro incompleto: falta {missing.join(', ')}</span>
+                          <div className="flex items-start gap-1.5 text-xs font-medium text-red-700 leading-snug">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                            <span className="break-words">
+                              Cadastro incompleto: falta {missing.join(', ')}
+                            </span>
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-xs">
+                        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100 text-xs no-print">
                           {c.status !== 'Encerrado' ? (
                             <button
                               type="button"
@@ -651,80 +656,85 @@ export function CasesView({
                                 e.stopPropagation();
                                 onEditCase(c);
                               }}
-                              className={`inline-flex items-center gap-1 font-medium whitespace-nowrap shrink-0 cursor-pointer no-print ${
-                                missing.length > 0 ? 'text-red-700' : 'text-slate-600'
+                              className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border font-semibold whitespace-nowrap cursor-pointer ${
+                                missing.length > 0
+                                  ? 'bg-red-50 border-red-200 text-red-800'
+                                  : 'bg-white border-slate-200 text-slate-700'
                               }`}
                             >
-                              <Pencil className="w-3.5 h-3.5" />
-                              {missing.length > 0 ? 'Completar dados' : 'Editar'}
+                              <Pencil className="w-3.5 h-3.5 shrink-0" />
+                              {missing.length > 0 ? 'Completar' : 'Editar'}
                             </button>
                           ) : (
-                            <span className="text-slate-400">Encerrado</span>
+                            <span className="min-h-[38px] inline-flex items-center justify-center px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-400">
+                              Encerrado
+                            </span>
                           )}
 
-                          <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenAudios(c);
+                            }}
+                            aria-label={`Áudios de ${c.clientName}`}
+                            className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-medium text-slate-800 whitespace-nowrap cursor-pointer"
+                          >
+                            <Mic className="w-3.5 h-3.5 shrink-0" />
+                            <span className="tabular-nums">
+                              Áudios ({audioCountByCase.get(c.id) ?? 0})
+                            </span>
+                          </button>
+
+                          {waUrl && (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              aria-label={`Conversar com ${c.clientName} no WhatsApp`}
+                              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 font-semibold text-emerald-700 whitespace-nowrap"
+                            >
+                              <WhatsAppIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                              WhatsApp
+                            </a>
+                          )}
+
+                          {link && (
+                            <a
+                              href={link}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-blue-50 border border-blue-200 font-semibold text-blue-700 whitespace-nowrap"
+                            >
+                              Abrir autos
+                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                            </a>
+                          )}
+
+                          {c.processNumber && (
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onOpenAudios(c);
+                                void handleCopyProcessNumber(c.id, c.processNumber);
                               }}
-                              aria-label={`Áudios de ${c.clientName}`}
-                              className="inline-flex items-center gap-1 font-medium text-slate-700 hover:text-blue-700 whitespace-nowrap shrink-0 cursor-pointer no-print"
+                              className="min-h-[38px] col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 font-medium text-slate-600 whitespace-nowrap cursor-pointer"
                             >
-                              <Mic className="w-3.5 h-3.5" />
-                              <span className="tabular-nums">
-                                Áudios ({audioCountByCase.get(c.id) ?? 0})
-                              </span>
+                              {copiedId === c.id ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  CNJ copiado
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5 shrink-0" />
+                                  Copiar CNJ
+                                </>
+                              )}
                             </button>
-                            {waUrl && (
-                              <a
-                                href={waUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                aria-label={`Conversar com ${c.clientName} no WhatsApp`}
-                                className="inline-flex items-center gap-1 font-semibold text-emerald-700 whitespace-nowrap shrink-0 no-print"
-                              >
-                                <WhatsAppIcon className="w-4 h-4 text-emerald-600" />
-                                Zap
-                              </a>
-                            )}
-                            {c.processNumber && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleCopyProcessNumber(c.id, c.processNumber);
-                                }}
-                                className="inline-flex items-center gap-1 font-medium text-slate-600 whitespace-nowrap shrink-0 cursor-pointer no-print"
-                              >
-                                {copiedId === c.id ? (
-                                  <>
-                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                    Copiado
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="w-3.5 h-3.5" />
-                                    Copiar CNJ
-                                  </>
-                                )}
-                              </button>
-                            )}
-                            {link && (
-                              <a
-                                href={link}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center gap-1 font-semibold text-blue-700 whitespace-nowrap shrink-0"
-                              >
-                                Abrir autos
-                                <ExternalLink className="w-3.5 h-3.5" />
-                              </a>
-                            )}
-                          </div>
+                          )}
                         </div>
                       </div>
                     );

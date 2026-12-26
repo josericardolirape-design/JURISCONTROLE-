@@ -351,6 +351,114 @@
         "updatedAt"
       ]
     },
+    "CaseDocument": {
+      "title": "CaseDocument",
+      "description": "Metadados de documento na biblioteca de triagem ou arquivado em um processo (arquivo salvo localmente em IndexedDB e opcionalmente na pasta do cliente no Google Drive).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "caseId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "documentType": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "detectedName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "detectedCpf": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 14,
+          "pattern": "^$|^[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2}$"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "confidence": {
+          "type": "string",
+          "enum": ["alta", "media", "baixa"]
+        },
+        "matchStatus": {
+          "type": "string",
+          "enum": ["pendente", "arquivado"]
+        },
+        "matchMethod": {
+          "type": "string",
+          "enum": ["nenhum", "cpf", "nome", "manual"]
+        },
+        "driveFileId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "driveWebViewLink": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^$|^https?://.+$"
+        },
+        "addedDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "caseId",
+        "clientName",
+        "fileName",
+        "mimeType",
+        "sizeBytes",
+        "documentType",
+        "detectedName",
+        "detectedCpf",
+        "summary",
+        "confidence",
+        "matchStatus",
+        "matchMethod",
+        "driveFileId",
+        "driveWebViewLink",
+        "addedDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "Colleague": {
       "title": "Colleague",
       "description": "Cadastro privado de colega advogado (nome e OAB) para rateio de parcelas.",
@@ -452,6 +560,10 @@
     "/caseAudios/{audioId}": {
       "schema": { "$ref": "#/entities/CaseAudio" },
       "description": "Metadados de gravações de áudio de cada processo, isolados por ownerId."
+    },
+    "/caseDocuments/{docId}": {
+      "schema": { "$ref": "#/entities/CaseDocument" },
+      "description": "Biblioteca de documentos para triagem por nome/CPF e vinculação segura ao processo correto, isolados por ownerId."
     },
     "/colleagues/{colleagueId}": {
       "schema": { "$ref": "#/entities/Colleague" },

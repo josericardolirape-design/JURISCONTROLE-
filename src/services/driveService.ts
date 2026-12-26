@@ -68,13 +68,75 @@ export async function findOrCreateScansFolder(customFolderId?: string): Promise<
   return created.id;
 }
 
+function escapeDriveQuery(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+function buildClientFolderName(clientName: string, clientCpf: string): string {
+  const cleanName = clientName
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 70);
+  const cpfDigits = (clientCpf || '').replace(/\D/g, '');
+  const base = cleanName || 'Cliente';
+  return cpfDigits.length === 11 ? `${base} - ${cpfDigits}` : base;
+}
+
+export async function findOrCreateClientFolder(
+  clientName: string,
+  clientCpf: string,
+  rootCustomFolderId?: string,
+): Promise<string> {
+  const rootFolderId = await findOrCreateScansFolder(rootCustomFolderId);
+  const folderName = buildClientFolderName(clientName, clientCpf);
+  const headers = getAuthHeader();
+
+  const q = encodeURIComponent(
+    `'${rootFolderId}' in parents and mimeType = 'application/vnd.google-apps.folder' and name = '${escapeDriveQuery(folderName)}' and trashed = false`,
+  );
+  const searchRes = await handleDriveResponse(
+    await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=5`, {
+      headers,
+    }),
+  );
+  const searchJson = (await searchRes.json()) as { files?: Array<{ id: string; name: string }> };
+  if (searchJson.files && searchJson.files.length > 0) {
+    return searchJson.files[0].id;
+  }
+
+  const createRes = await handleDriveResponse(
+    await fetch('https://www.googleapis.com/drive/v3/files?fields=id,name', {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: folderName,
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [rootFolderId],
+      }),
+    }),
+  );
+  const created = (await createRes.json()) as { id: string };
+  return created.id;
+}
+
 export async function uploadFileToDrive(params: {
   blob: Blob;
   filename: string;
   mimeType: string;
   customFolderId?: string;
+  clientFolder?: { name: string; cpf: string };
 }): Promise<DriveFileItem> {
-  const folderId = await findOrCreateScansFolder(params.customFolderId);
+  const folderId = params.clientFolder
+    ? await findOrCreateClientFolder(
+        params.clientFolder.name,
+        params.clientFolder.cpf,
+        params.customFolderId,
+      )
+    : await findOrCreateScansFolder(params.customFolderId);
   const headers = getAuthHeader();
 
   const metadata = {

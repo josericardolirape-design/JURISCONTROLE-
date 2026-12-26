@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   FolderOpen,
+  Library,
   LogOut,
   Scale,
   Settings,
@@ -17,24 +18,34 @@ import { ColleaguesModal } from './components/ColleaguesManager';
 import { DocumentScannerModal } from './components/DocumentScannerModal';
 import { DueDateAlertModal } from './components/DueDateAlertModal';
 import { FinanceView } from './components/FinanceView';
+import { LibraryView } from './components/LibraryView';
 import { LoginView } from './components/LoginView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsView } from './components/SettingsView';
 import {
   auth,
+  authorizeGoogleDrive,
   clearInitialAuthError,
+  getDriveAccessToken,
   getInitialAuthError,
   redirectAuthReadyPromise,
 } from './lib/firebase';
+import { matchDocumentToCases } from './lib/documentMatcher';
 import { classifyAlert, getTodayIso } from './lib/legalUtils';
+import { getDocumentBlob, saveDocumentBlob } from './services/docStore';
+import { identifyDocumentBlob } from './services/documentService';
+import { uploadFileToDrive } from './services/driveService';
 import {
   applyColleagueSplitToInstallments,
+  assignCaseDocument,
   createCaseAudioMeta,
+  createCaseDocumentMeta,
   createCaseNote,
   createCaseWithInstallments,
   createColleague,
   deleteAllLegalData,
   deleteCaseAudioMeta,
+  deleteCaseDocumentMeta,
   deleteCaseNote,
   deleteCaseWithInstallments,
   deleteColleague,
@@ -44,6 +55,8 @@ import {
   updateCaseAudioDriveLink,
   updateCaseAudioTitle,
   updateCaseDetails,
+  updateCaseDocumentAnalysis,
+  updateCaseDocumentDriveLink,
   updateCaseNote,
   updateCaseNotesText,
   updateColleague,
@@ -53,10 +66,12 @@ import type {
   AppView,
   CaseAudio,
   CaseDetailMode,
+  CaseDocument,
   CaseFormDraft,
   CaseNote,
   Colleague,
   CustomInstallmentDraft,
+  DocumentMatchMethod,
   Installment,
   InstallmentSplit,
   LegalCase,
@@ -66,6 +81,7 @@ import type {
 const VIEW_TITLES: Record<AppView, string> = {
   processos: 'Processos',
   clientes: 'Cadastro de Clientes',
+  biblioteca: 'Biblioteca de Documentos',
   financeiro: 'Financeiro',
   novo: 'Cadastrar Processo',
   config: 'Configurações',
@@ -85,6 +101,9 @@ export default function App() {
   const [colleagues, setColleagues] = useState<Colleague[]>([]);
   const [caseNotes, setCaseNotes] = useState<CaseNote[]>([]);
   const [caseAudios, setCaseAudios] = useState<CaseAudio[]>([]);
+  const [caseDocuments, setCaseDocuments] = useState<CaseDocument[]>([]);
+  const [analyzingDocIds, setAnalyzingDocIds] = useState<string[]>([]);
+  const [uploadingDriveDocIds, setUploadingDriveDocIds] = useState<string[]>([]);
   const [preferences, setPreferences] = useState<UserPreference | null>(null);
 
   const [loadingData, setLoadingData] = useState(false);
@@ -165,6 +184,7 @@ export default function App() {
       setColleagues(result.colleagues);
       setCaseNotes(result.caseNotes);
       setCaseAudios(result.caseAudios);
+      setCaseDocuments(result.caseDocuments);
       setPreferences(result.preferences);
       setDataLoadedOnce(true);
     } catch (err) {
@@ -183,6 +203,9 @@ export default function App() {
       setColleagues([]);
       setCaseNotes([]);
       setCaseAudios([]);
+      setCaseDocuments([]);
+      setAnalyzingDocIds([]);
+      setUploadingDriveDocIds([]);
       setPreferences(null);
       setSelectedCaseId(null);
       setSelectedCaseMode('processo');
@@ -255,9 +278,19 @@ export default function App() {
     [caseNotes, selectedCase],
   );
 
+  const pendingDocsCount = useMemo(
+    () => caseDocuments.filter((d) => d.matchStatus === 'pendente').length,
+    [caseDocuments],
+  );
+
   const selectedAudios = useMemo(
     () => (selectedCase ? caseAudios.filter((a) => a.caseId === selectedCase.id) : []),
     [caseAudios, selectedCase],
+  );
+
+  const selectedDocuments = useMemo(
+    () => (selectedCase ? caseDocuments.filter((d) => d.caseId === selectedCase.id) : []),
+    [caseDocuments, selectedCase],
   );
 
   const editingInstallments = useMemo(
@@ -504,11 +537,263 @@ export default function App() {
     }
   }
 
+  async function runDocumentIdentification(
+    docId: string,
+    blob: Blob,
+    fileName: string,
+    mimeType: string,
+    allowAutoArchive: boolean,
+  ) {
+    setAnalyzingDocIds((prev) => (prev.includes(docId) ? prev : [...prev, docId]));
+    try {
+      const analysis = await identifyDocumentBlob(blob, fileName, mimeType);
+      const saved = await updateCaseDocumentAnalysis(docId, analysis);
+      setCaseDocuments((prev) =>
+        prev.map((d) => (d.id === docId ? { ...d, ...saved } : d)),
+      );
+
+      if (allowAutoArchive) {
+        const candidates = matchDocumentToCases(
+          {
+            detectedCpf: saved.detectedCpf,
+            detectedName: saved.detectedName,
+            fileName,
+          },
+          cases,
+        );
+        const exactCpfMatches = candidates.filter((c) => c.method === 'cpf');
+        // Arquiva automaticamente SOMENTE quando o CPF conferir 100% com um único processo
+        if (exactCpfMatches.length === 1) {
+          const target = exactCpfMatches[0].legalCase;
+          await assignCaseDocument(docId, {
+            caseId: target.id,
+            clientName: target.clientName,
+            matchStatus: 'arquivado',
+            matchMethod: 'cpf',
+          });
+          setCaseDocuments((prev) =>
+            prev.map((d) =>
+              d.id === docId
+                ? {
+                    ...d,
+                    caseId: target.id,
+                    clientName: target.clientName,
+                    matchStatus: 'arquivado',
+                    matchMethod: 'cpf',
+                  }
+                : d,
+            ),
+          );
+          showToast(`Arquivado automaticamente em ${target.clientName} (CPF exato).`);
+        }
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível ler o documento automaticamente.';
+      showToast(msg);
+    } finally {
+      setAnalyzingDocIds((prev) => prev.filter((id) => id !== docId));
+    }
+  }
+
+  async function handleImportDocuments(files: File[], autoArchiveExactCpf: boolean) {
+    if (!user) return;
+    let added = 0;
+    for (const file of files) {
+      const rand =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+          : Math.random().toString(36).slice(2, 10);
+      const id = `doc_${Date.now()}_${rand}`.slice(0, 128);
+      const mimeType =
+        file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream');
+
+      try {
+        await saveDocumentBlob(id, file);
+        const created = await createCaseDocumentMeta(user.uid, {
+          id,
+          fileName: file.name,
+          mimeType,
+          sizeBytes: file.size,
+        });
+        setCaseDocuments((prev) =>
+          [created, ...prev].sort((a, b) => b.addedDate.localeCompare(a.addedDate)),
+        );
+        added += 1;
+        void runDocumentIdentification(id, file, file.name, mimeType, autoArchiveExactCpf);
+      } catch (err) {
+        console.error(err);
+        setDataError(`Não foi possível adicionar "${file.name}" à biblioteca.`);
+      }
+    }
+    if (added > 0) {
+      showToast(
+        added === 1
+          ? 'Documento adicionado. Identificando nome e CPF...'
+          : `${added} documentos adicionados. Identificando nome e CPF...`,
+      );
+    }
+  }
+
+  async function handleReanalyzeDocument(docItem: CaseDocument) {
+    const blob = await getDocumentBlob(docItem.id);
+    if (!blob) {
+      showToast('Cópia local não encontrada neste aparelho para reler o arquivo.');
+      return;
+    }
+    await runDocumentIdentification(docItem.id, blob, docItem.fileName, docItem.mimeType, false);
+  }
+
+  async function handleAssignDocument(
+    docItem: CaseDocument,
+    targetCase: LegalCase,
+    method: DocumentMatchMethod,
+  ) {
+    if (!user) return;
+    try {
+      await assignCaseDocument(docItem.id, {
+        caseId: targetCase.id,
+        clientName: targetCase.clientName,
+        matchStatus: 'arquivado',
+        matchMethod: method,
+      });
+      setCaseDocuments((prev) =>
+        prev.map((d) =>
+          d.id === docItem.id
+            ? {
+                ...d,
+                caseId: targetCase.id,
+                clientName: targetCase.clientName,
+                matchStatus: 'arquivado',
+                matchMethod: method,
+              }
+            : d,
+        ),
+      );
+      showToast(`Arquivado na pasta de ${targetCase.clientName}.`);
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível arquivar o documento.');
+      throw err;
+    }
+  }
+
+  async function handleUnassignDocument(docItem: CaseDocument) {
+    if (!user) return;
+    try {
+      await assignCaseDocument(docItem.id, {
+        caseId: '',
+        clientName: '',
+        matchStatus: 'pendente',
+        matchMethod: 'nenhum',
+      });
+      setCaseDocuments((prev) =>
+        prev.map((d) =>
+          d.id === docItem.id
+            ? {
+                ...d,
+                caseId: '',
+                clientName: '',
+                matchStatus: 'pendente',
+                matchMethod: 'nenhum',
+              }
+            : d,
+        ),
+      );
+      showToast('Documento retornado para a triagem.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível mover o documento para a triagem.');
+    }
+  }
+
+  async function handleUploadDocumentToDrive(docItem: CaseDocument) {
+    if (!user) return;
+    const blob = await getDocumentBlob(docItem.id);
+    if (!blob) {
+      showToast('Cópia local não encontrada neste aparelho para enviar ao Drive.');
+      return;
+    }
+
+    setUploadingDriveDocIds((prev) => (prev.includes(docItem.id) ? prev : [...prev, docItem.id]));
+    try {
+      if (!getDriveAccessToken()) {
+        await authorizeGoogleDrive();
+      }
+      const targetCase = docItem.caseId ? cases.find((c) => c.id === docItem.caseId) : undefined;
+      const clientFolder = targetCase
+        ? { name: targetCase.clientName, cpf: targetCase.clientCpf }
+        : undefined;
+
+      let uploaded;
+      try {
+        uploaded = await uploadFileToDrive({
+          blob,
+          filename: docItem.fileName,
+          mimeType: docItem.mimeType,
+          clientFolder,
+        });
+      } catch (innerErr) {
+        if (innerErr instanceof Error && innerErr.message === 'DRIVE_AUTH_REQUIRED') {
+          await authorizeGoogleDrive();
+          uploaded = await uploadFileToDrive({
+            blob,
+            filename: docItem.fileName,
+            mimeType: docItem.mimeType,
+            clientFolder,
+          });
+        } else {
+          throw innerErr;
+        }
+      }
+
+      const webLink = uploaded.webViewLink || '';
+      await updateCaseDocumentDriveLink(docItem.id, uploaded.id, webLink);
+      setCaseDocuments((prev) =>
+        prev.map((d) =>
+          d.id === docItem.id
+            ? { ...d, driveFileId: uploaded.id, driveWebViewLink: webLink }
+            : d,
+        ),
+      );
+      showToast(
+        targetCase
+          ? `Salvo na pasta de ${targetCase.clientName} no Drive.`
+          : 'Documento salvo no Google Drive.',
+      );
+    } catch (err) {
+      console.error(err);
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
+      if (code === 'auth/popup-closed-by-user') {
+        showToast('Envio ao Drive cancelado.');
+      } else {
+        setDataError('Não foi possível enviar o documento ao Google Drive.');
+      }
+    } finally {
+      setUploadingDriveDocIds((prev) => prev.filter((id) => id !== docItem.id));
+    }
+  }
+
+  async function handleDeleteDocument(docItem: CaseDocument) {
+    if (!user) return;
+    try {
+      await deleteCaseDocumentMeta(docItem.id);
+      setCaseDocuments((prev) => prev.filter((d) => d.id !== docItem.id));
+      showToast('Documento removido.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível remover o documento.');
+    }
+  }
+
   async function handleDeleteCase(
     legalCase: LegalCase,
     relatedInstallments: Installment[],
     relatedNotes: CaseNote[],
     relatedAudios: CaseAudio[],
+    relatedDocuments: CaseDocument[],
   ) {
     if (!user) return;
     try {
@@ -517,6 +802,7 @@ export default function App() {
         relatedInstallments,
         relatedNotes,
         relatedAudios,
+        relatedDocuments,
       );
       setSelectedCaseId(null);
       await loadData(user.uid);
@@ -531,7 +817,7 @@ export default function App() {
     if (!user) return;
     setDataError(null);
     try {
-      await deleteAllLegalData(cases, installments, caseNotes, caseAudios);
+      await deleteAllLegalData(cases, installments, caseNotes, caseAudios, caseDocuments);
       setSelectedCaseId(null);
       setEditingCase(null);
       await loadData(user.uid);
@@ -612,6 +898,13 @@ export default function App() {
   }> = [
     { id: 'processos', label: 'Processos', mobileLabel: 'Processos', icon: FolderOpen },
     { id: 'clientes', label: 'Cadastro de clientes', mobileLabel: 'Clientes', icon: UserCheck },
+    {
+      id: 'biblioteca',
+      label: 'Biblioteca',
+      mobileLabel: 'Biblioteca',
+      icon: Library,
+      badge: pendingDocsCount,
+    },
     {
       id: 'financeiro',
       label: 'Financeiro',
@@ -799,6 +1092,22 @@ export default function App() {
                 />
               )}
 
+              {view === 'biblioteca' && (
+                <LibraryView
+                  cases={cases}
+                  documents={caseDocuments}
+                  analyzingDocIds={analyzingDocIds}
+                  uploadingDriveDocIds={uploadingDriveDocIds}
+                  onImportFiles={handleImportDocuments}
+                  onReanalyzeDocument={handleReanalyzeDocument}
+                  onAssignDocument={handleAssignDocument}
+                  onUnassignDocument={handleUnassignDocument}
+                  onUploadToDrive={handleUploadDocumentToDrive}
+                  onDeleteDocument={handleDeleteDocument}
+                  onOpenCase={(c) => openCaseDetail(c, 'processo', false)}
+                />
+              )}
+
               {view === 'financeiro' && (
                 <FinanceView
                   cases={cases}
@@ -848,10 +1157,10 @@ export default function App() {
         </main>
         </div>
 
-        {/* Bottom Navigation Bar (Mobile) — 3 departamentos na sequência pedida */}
+        {/* Bottom Navigation Bar (Mobile) — 4 departamentos */}
         <nav
           aria-label="Navegação principal"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-3 safe-bottom no-print"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-4 safe-bottom no-print"
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -868,7 +1177,7 @@ export default function App() {
                 <Icon className="w-5 h-5" />
                 <span className="truncate max-w-full px-1">{item.mobileLabel}</span>
                 {typeof item.badge === 'number' && item.badge > 0 && (
-                  <span className="absolute top-1.5 right-6 font-mono text-[10px] font-bold text-red-700 tabular-nums">
+                  <span className="absolute top-1.5 right-3 font-mono text-[10px] font-bold text-red-700 tabular-nums">
                     {item.badge}
                   </span>
                 )}
@@ -888,6 +1197,8 @@ export default function App() {
           colleagues={colleagues}
           caseNotes={selectedNotes}
           caseAudios={selectedAudios}
+          caseDocuments={selectedDocuments}
+          uploadingDriveDocIds={uploadingDriveDocIds}
           alertDaysAhead={alertDaysAhead}
           autoFocusAudios={focusAudiosOnOpen}
           onAudioActiveChange={setAudioActive}
@@ -912,6 +1223,10 @@ export default function App() {
             setSelectedCaseId(null);
             openScanner(caseId);
           }}
+          onUploadDocToDrive={handleUploadDocumentToDrive}
+          onUnassignDocument={handleUnassignDocument}
+          onDeleteDocument={handleDeleteDocument}
+          onOpenLibrary={() => setView('biblioteca')}
           onOpenColleaguesModal={() => setColleaguesModalOpen(true)}
         />
       )}
