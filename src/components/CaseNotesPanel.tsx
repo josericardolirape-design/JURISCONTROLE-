@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pencil, Plus, Save, Trash2 } from 'lucide-react';
+import { Check, Copy, Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import { formatDateBr, getTodayIso } from '../lib/legalUtils';
 import { SCHEMA_LIMITS, type CaseNote } from '../types/legal';
 
@@ -35,13 +35,47 @@ export function CaseNotesPanel({
   const [editText, setEditText] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [copiedHistory, setCopiedHistory] = useState(false);
 
   useEffect(() => {
     setNotesDraft(generalNotes);
   }, [generalNotes]);
 
-  const sortedNotes = [...notesList].sort((a, b) => b.entryDate.localeCompare(a.entryDate));
+  const sortedNotes = [...notesList].sort((a, b) => {
+    const byDate = b.entryDate.localeCompare(a.entryDate);
+    if (byDate !== 0) return byDate;
+    const extractTime = (txt: string) => {
+      const m = txt.match(/^\[\d{2}\/\d{2}\/\d{4}\s+(\d{2}:\d{2}(?::\d{2})?)\]/);
+      return m ? m[1] : '';
+    };
+    const ta = extractTime(a.text);
+    const tb = extractTime(b.text);
+    if (ta !== tb) return tb.localeCompare(ta);
+    return b.id.localeCompare(a.id);
+  });
   const generalDirty = notesDraft !== generalNotes;
+
+  async function handleCopyExport() {
+    const lines: string[] = [];
+    if (generalNotes.trim()) {
+      lines.push(`Resumo geral:\n${generalNotes.trim()}`);
+    }
+    const chronological = [...sortedNotes].reverse();
+    for (const note of chronological) {
+      if (/^\[\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}/.test(note.text.trim())) {
+        lines.push(note.text.trim());
+      } else {
+        lines.push(`[${formatDateBr(note.entryDate)}] ${note.text.trim()}`);
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join('\n\n'));
+      setCopiedHistory(true);
+      window.setTimeout(() => setCopiedHistory(false), 2000);
+    } catch {
+      // ignora restrição de clipboard
+    }
+  }
 
   async function handleSaveGeneral() {
     setSavingGeneral(true);
@@ -81,9 +115,30 @@ export function CaseNotesPanel({
 
   return (
     <section className="space-y-4">
-      <h3 className="text-xs font-semibold text-slate-500">
-        Bloco de notas e acompanhamento do processo
-      </h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold text-slate-500">
+          Bloco de notas e acompanhamento do processo
+        </h3>
+        {(sortedNotes.length > 0 || generalNotes.trim()) && (
+          <button
+            type="button"
+            onClick={() => void handleCopyExport()}
+            className="no-print inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+          >
+            {copiedHistory ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-700" />
+                <span className="text-emerald-700">Copiado</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" />
+                Copiar histórico
+              </>
+            )}
+          </button>
+        )}
+      </div>
 
       {/* Observações gerais editáveis */}
       <div className="border border-slate-200 rounded-xl p-3.5 space-y-2.5 bg-white">

@@ -518,6 +518,7 @@ export function CaseDetailModal({
                 onUpdateAudioTitle={onUpdateAudioTitle}
                 onUpdateAudioDrive={onUpdateAudioDrive}
                 onDeleteAudio={onDeleteAudio}
+                onAddNote={(data) => onAddNote(legalCase.id, data)}
                 onAudioActiveChange={onAudioActiveChange}
               />
             </div>

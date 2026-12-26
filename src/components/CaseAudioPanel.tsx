@@ -3,6 +3,8 @@ import {
   CloudUpload,
   Download,
   ExternalLink,
+  FileText,
+  Loader2,
   Mic,
   Paperclip,
   Play,
@@ -13,6 +15,13 @@ import { authorizeGoogleDrive, getDriveAccessToken } from '../lib/firebase';
 import { formatDateBr, formatDuration, getTodayIso, safeExternalUrl } from '../lib/legalUtils';
 import { deleteAudioBlob, getAudioBlob, saveAudioBlob } from '../services/audioStore';
 import { formatBytes, uploadFileToDrive } from '../services/driveService';
+import {
+  buildDateFromIsoAndTitle,
+  formatWhatsAppAudioNotes,
+  getAutoTranscribePref,
+  setAutoTranscribePref,
+  transcribeAudioBlob,
+} from '../services/transcriptionService';
 import type { CaseAudio } from '../types/legal';
 
 interface CaseAudioPanelProps {
@@ -35,6 +44,7 @@ interface CaseAudioPanelProps {
     driveWebViewLink: string,
   ) => Promise<void>;
   onDeleteAudio: (audioId: string) => Promise<void>;
+  onAddNote: (data: { entryDate: string; text: string }) => Promise<void>;
   onAudioActiveChange?: (active: boolean) => void;
 }
 
@@ -78,6 +88,7 @@ export function CaseAudioPanel({
   onUpdateAudioTitle,
   onUpdateAudioDrive,
   onDeleteAudio,
+  onAddNote,
   onAudioActiveChange,
 }: CaseAudioPanelProps) {
   const [recording, setRecording] = useState(false);
@@ -91,6 +102,11 @@ export function CaseAudioPanel({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
+  const [autoTranscribe, setAutoTranscribe] = useState<boolean>(() => getAutoTranscribePref());
+  const [transcribingId, setTranscribingId] = useState<string | null>(null);
+  const [transcribeStatus, setTranscribeStatus] = useState<
+    Record<string, { kind: 'ok' | 'error'; message: string }>
+  >({});
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -169,11 +185,18 @@ export function CaseAudioPanel({
         setElapsedSec(0);
 
         if (shouldDiscard || blob.size === 0) return;
+        const recordedAt = new Date();
         void persistAudioBlob(
           blob,
-          `Áudio ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
+          `Áudio ${recordedAt.toLocaleTimeString('pt-BR', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })}`,
           finalDuration,
           finalMime,
+          recordedAt,
+          autoTranscribe,
         );
       };
 
@@ -201,21 +224,86 @@ export function CaseAudioPanel({
     }
   }
 
+  async function transcribeAndSaveNote(audio: CaseAudio, blob: Blob, recordedAt: Date) {
+    setTranscribingId(audio.id);
+    setTranscribeStatus((prev) => {
+      const next = { ...prev };
+      delete next[audio.id];
+      return next;
+    });
+    try {
+      const transcript = await transcribeAudioBlob(blob, audio.mimeType);
+      const formattedParts = formatWhatsAppAudioNotes({
+        date: recordedAt,
+        title: audio.title,
+        durationSec: audio.durationSec,
+        transcript,
+      });
+      const entryDate =
+        /^\d{4}-\d{2}-\d{2}$/.test(audio.recordedDate) ? audio.recordedDate : getTodayIso();
+      for (const text of formattedParts) {
+        await onAddNote({ entryDate, text });
+      }
+      setTranscribeStatus((prev) => ({
+        ...prev,
+        [audio.id]: {
+          kind: 'ok',
+          message:
+            formattedParts.length > 1
+              ? `Transcrito em ${formattedParts.length} partes no bloco de notas.`
+              : 'Transcrito para o bloco de notas com data e hora.',
+        },
+      }));
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível transcrever o áudio agora.';
+      setTranscribeStatus((prev) => ({
+        ...prev,
+        [audio.id]: { kind: 'error', message },
+      }));
+    } finally {
+      setTranscribingId((current) => (current === audio.id ? null : current));
+    }
+  }
+
+  async function handleManualTranscribe(audio: CaseAudio) {
+    if (isLocked || transcribingId) return;
+    setError(null);
+    setMissingLocalId(null);
+    const blob = await getAudioBlob(audio.id);
+    if (!blob) {
+      setMissingLocalId(audio.id);
+      return;
+    }
+    const recordedAt = buildDateFromIsoAndTitle(audio.recordedDate, audio.title);
+    await transcribeAndSaveNote(audio, blob, recordedAt);
+  }
+
+  function handleToggleAutoTranscribe(next: boolean) {
+    setAutoTranscribe(next);
+    setAutoTranscribePref(next);
+  }
+
   async function persistAudioBlob(
     blob: Blob,
     title: string,
     durationSec: number,
     mimeType: string,
+    recordedAt: Date = new Date(),
+    shouldAutoTranscribe = false,
   ) {
     setSaving(true);
     setError(null);
     const id = makeAudioId();
+    let savedAudio: CaseAudio | null = null;
     try {
       await saveAudioBlob(id, blob);
-      await onCreateAudio({
+      savedAudio = await onCreateAudio({
         id,
         title,
-        recordedDate: getTodayIso(),
+        recordedDate: `${recordedAt.getFullYear()}-${String(recordedAt.getMonth() + 1).padStart(2, '0')}-${String(recordedAt.getDate()).padStart(2, '0')}`,
         durationSec,
         mimeType,
         sizeBytes: blob.size,
@@ -225,6 +313,10 @@ export function CaseAudioPanel({
       setError('Não foi possível salvar a gravação neste processo.');
     } finally {
       setSaving(false);
+    }
+
+    if (savedAudio && shouldAutoTranscribe) {
+      void transcribeAndSaveNote(savedAudio, blob, recordedAt);
     }
   }
 
@@ -237,7 +329,15 @@ export function CaseAudioPanel({
       return;
     }
     const cleanName = file.name.replace(/\.[^/.]+$/, '').slice(0, 120) || 'Áudio anexado';
-    await persistAudioBlob(file, cleanName, 0, file.type || 'audio/webm');
+    const recordedAt = file.lastModified ? new Date(file.lastModified) : new Date();
+    await persistAudioBlob(
+      file,
+      cleanName,
+      0,
+      file.type || 'audio/webm',
+      recordedAt,
+      autoTranscribe && file.size <= 18 * 1024 * 1024,
+    );
   }
 
   async function handlePlay(audio: CaseAudio) {
@@ -365,6 +465,19 @@ export function CaseAudioPanel({
         )}
       </div>
 
+      {/* Preferência discreta de transcrição automática */}
+      {!isLocked && (
+        <label className="inline-flex items-center gap-2 text-xs text-slate-600 select-none cursor-pointer">
+          <input
+            type="checkbox"
+            checked={autoTranscribe}
+            onChange={(e) => handleToggleAutoTranscribe(e.target.checked)}
+            className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600 cursor-pointer"
+          />
+          Transcrever automaticamente para o bloco de notas (dia e hora)
+        </label>
+      )}
+
       {/* Barra discreta de gravação */}
       {recording && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300">
@@ -389,7 +502,7 @@ export function CaseAudioPanel({
               className="btn-primary-3d min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Square className="w-3 h-3 fill-current" />
-              Parar e salvar
+              {autoTranscribe ? 'Parar e transcrever' : 'Parar e salvar'}
             </button>
           </div>
         </div>
@@ -407,7 +520,7 @@ export function CaseAudioPanel({
 
       {audios.length === 0 && !recording ? (
         <p className="text-xs text-slate-500 border border-slate-200 rounded-xl p-3.5 leading-relaxed">
-          Grave notas de voz rápidas e discretas no computador ou celular. Os arquivos ficam salvos neste aparelho com opção de envio ao Google Drive.
+          Grave notas de voz rápidas no computador ou celular. Cada gravação pode ser transcrita automaticamente para o bloco de notas com dia, hora e duração.
         </p>
       ) : (
         <div className="space-y-2">
@@ -474,6 +587,22 @@ export function CaseAudioPanel({
                       <Play className="w-3 h-3" />
                       {isPlaying ? 'Fechar' : 'Ouvir'}
                     </button>
+                    {!isLocked && (
+                      <button
+                        type="button"
+                        disabled={Boolean(transcribingId)}
+                        onClick={() => void handleManualTranscribe(audio)}
+                        title="Transcrever áudio para o bloco de notas"
+                        aria-label="Transcrever áudio para o bloco de notas"
+                        className="min-h-[32px] w-8 flex items-center justify-center rounded-lg text-slate-500 hover:bg-blue-50 hover:text-blue-700 cursor-pointer disabled:opacity-50"
+                      >
+                        {transcribingId === audio.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" />
+                        ) : (
+                          <FileText className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleDownload(audio)}
@@ -541,6 +670,34 @@ export function CaseAudioPanel({
                         Excluir
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {transcribingId === audio.id && (
+                  <p className="inline-flex items-center gap-1.5 text-[11px] text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1.5 w-full">
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                    Transcrevendo áudio para o bloco de notas...
+                  </p>
+                )}
+
+                {transcribeStatus[audio.id]?.kind === 'ok' && transcribingId !== audio.id && (
+                  <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                    {transcribeStatus[audio.id].message}
+                  </p>
+                )}
+
+                {transcribeStatus[audio.id]?.kind === 'error' && transcribingId !== audio.id && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                    <span>{transcribeStatus[audio.id].message}</span>
+                    {!isLocked && (
+                      <button
+                        type="button"
+                        onClick={() => void handleManualTranscribe(audio)}
+                        className="font-semibold underline whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Tentar novamente
+                      </button>
+                    )}
                   </div>
                 )}
 

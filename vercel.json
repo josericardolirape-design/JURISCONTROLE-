@@ -1,7 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/((?!assets/|workbox-|sw\\.js|registerSW\\.js|manifest\\.webmanifest|__/|.*\\.(?:png|svg|ico|jpg|jpeg|webp|js|css|woff2?|json)$).*)",
+      "source": "/((?!api/|assets/|workbox-|sw\\.js|registerSW\\.js|manifest\\.webmanifest|__/|.*\\.(?:png|svg|ico|jpg|jpeg|webp|js|css|woff2?|json)$).*)",
       "destination": "/index.html"
     }
   ],
