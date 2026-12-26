@@ -60,6 +60,7 @@ export const SCHEMA_LIMITS = {
   MAX_MONEY: 1000000000,
   MAX_INSTALLMENTS: 60,
   MAX_SPLITS: 10,
+  MAX_PHONES: 8,
   MIN_ALERT_DAYS: 1,
   MAX_ALERT_DAYS: 60,
 } as const;
@@ -80,6 +81,12 @@ export interface InstallmentSplit {
   percentage: number;
 }
 
+export interface ClientPhone {
+  label: string;
+  number: string;
+  isWhatsapp: boolean;
+}
+
 export interface LegalCase {
   id: string;
   ownerId: string;
@@ -87,6 +94,7 @@ export interface LegalCase {
   clientCpf: string;
   clientAddress: string;
   clientPhone: string;
+  clientPhones?: ClientPhone[];
   causeType: CauseType;
   processNumber: string;
   courtCode: string;
@@ -159,7 +167,7 @@ export interface CaseAudio {
 
 export type AlertLevel = 'vencida' | 'hoje' | 'proxima' | 'a_vencer' | 'paga';
 
-export type AppView = 'processos' | 'atencao' | 'financeiro' | 'novo' | 'config';
+export type AppView = 'processos' | 'clientes' | 'financeiro' | 'novo' | 'config';
 
 export type CaseDetailMode = 'processo' | 'financeiro';
 
@@ -179,6 +187,7 @@ export interface CaseFormDraft {
   clientCpf: string;
   clientAddress: string;
   clientPhone: string;
+  clientPhones: ClientPhone[];
   causeType: CauseType;
   processNumber: string;
   courtCode: string;

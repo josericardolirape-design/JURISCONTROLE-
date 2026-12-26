@@ -5,8 +5,10 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Plus,
   RefreshCw,
   Save,
+  Trash2,
   Users,
 } from 'lucide-react';
 import {
@@ -18,6 +20,7 @@ import {
   formatCurrency,
   formatPhone,
   generateProcessUrl,
+  getCasePhones,
   getSplitBreakdown,
   getTodayIso,
   inferCourtFromCnj,
@@ -33,6 +36,7 @@ import {
   type CaseFormDraft,
   type CaseStatus,
   type CauseType,
+  type ClientPhone,
   type Colleague,
   type CustomInstallmentDraft,
   type Installment,
@@ -41,6 +45,7 @@ import {
   type ScheduleInterval,
 } from '../types/legal';
 import { SplitEditor } from './SplitEditor';
+import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface CaseFormViewProps {
   defaultCourt: string;
@@ -67,11 +72,16 @@ function makeInitialDraft(
     const firstParc = editingInstallments
       .filter((i) => i.kind === 'parcela')
       .sort((a, b) => a.number - b.number)[0];
+    const existingPhones = getCasePhones(editingCase);
     return {
       clientName: editingCase.clientName,
       clientCpf: editingCase.clientCpf,
       clientAddress: editingCase.clientAddress,
       clientPhone: editingCase.clientPhone,
+      clientPhones:
+        existingPhones.length > 0
+          ? existingPhones
+          : [{ label: 'Celular', number: '', isWhatsapp: true }],
       causeType: editingCase.causeType,
       processNumber: editingCase.processNumber,
       courtCode: editingCase.courtCode || defaultCourt || 'TJSP',
@@ -96,6 +106,7 @@ function makeInitialDraft(
     clientCpf: '',
     clientAddress: '',
     clientPhone: '',
+    clientPhones: [{ label: 'Celular', number: '', isWhatsapp: true }],
     causeType: 'Cível',
     processNumber: '',
     courtCode: court,
@@ -218,6 +229,56 @@ export function CaseFormView({
 
   function updateField<K extends keyof CaseFormDraft>(key: K, value: CaseFormDraft[K]) {
     setDraft((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function updatePhoneItem(index: number, patch: Partial<ClientPhone>) {
+    setDraft((prev) => {
+      const next = prev.clientPhones.map((item, idx) =>
+        idx === index ? { ...item, ...patch } : item,
+      );
+      const wa = next.find((p) => p.isWhatsapp)?.number || next[0]?.number || '';
+      return { ...prev, clientPhones: next, clientPhone: wa };
+    });
+  }
+
+  function setWhatsappIndex(index: number) {
+    setDraft((prev) => {
+      const next = prev.clientPhones.map((item, idx) => ({
+        ...item,
+        isWhatsapp: idx === index,
+      }));
+      const wa = next[index]?.number || next[0]?.number || '';
+      return { ...prev, clientPhones: next, clientPhone: wa };
+    });
+  }
+
+  function addPhoneItem() {
+    setDraft((prev) => {
+      if (prev.clientPhones.length >= SCHEMA_LIMITS.MAX_PHONES) return prev;
+      return {
+        ...prev,
+        clientPhones: [
+          ...prev.clientPhones,
+          {
+            label: prev.clientPhones.length === 1 ? 'Recado' : 'Outro',
+            number: '',
+            isWhatsapp: prev.clientPhones.every((p) => !p.isWhatsapp),
+          },
+        ],
+      };
+    });
+  }
+
+  function removePhoneItem(index: number) {
+    setDraft((prev) => {
+      const remaining = prev.clientPhones.filter((_, idx) => idx !== index);
+      let next = remaining.length > 0 ? remaining : [{ label: 'Celular', number: '', isWhatsapp: true }];
+      if (!next.some((p) => p.isWhatsapp)) {
+        next = next.map((p, idx) => ({ ...p, isWhatsapp: idx === 0 }));
+      }
+      const wa = next.find((p) => p.isWhatsapp)?.number || next[0]?.number || '';
+      return { ...prev, clientPhones: next, clientPhone: wa };
+    });
   }
 
   function handleProcessNumberChange(raw: string) {
@@ -380,17 +441,77 @@ export function CaseFormView({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Telefone / WhatsApp
-                </label>
-                <input
-                  type="tel"
-                  value={draft.clientPhone}
-                  onChange={(e) => updateField('clientPhone', formatPhone(e.target.value))}
-                  placeholder="(00) 00000-0000"
-                  className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
-                />
+              <div className="sm:col-span-2 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700">
+                    Telefones do cliente (marque qual é o WhatsApp)
+                  </label>
+                  {draft.clientPhones.length < SCHEMA_LIMITS.MAX_PHONES && (
+                    <button
+                      type="button"
+                      onClick={addPhoneItem}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Adicionar outro telefone
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  {draft.clientPhones.map((phone, idx) => (
+                    <div
+                      key={idx}
+                      className={`p-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center gap-2 ${
+                        phone.isWhatsapp
+                          ? 'bg-emerald-50/40 border-emerald-200'
+                          : 'bg-slate-50/60 border-slate-200'
+                      }`}
+                    >
+                      <input
+                        type="text"
+                        maxLength={SCHEMA_LIMITS.MAX_PHONE}
+                        value={phone.label}
+                        onChange={(e) => updatePhoneItem(idx, { label: e.target.value })}
+                        placeholder="Ex.: Celular, Trabalho, Recado"
+                        aria-label={`Descrição do telefone ${idx + 1}`}
+                        className="sm:w-36 min-h-[40px] px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                      />
+                      <input
+                        type="tel"
+                        value={phone.number}
+                        onChange={(e) => updatePhoneItem(idx, { number: formatPhone(e.target.value) })}
+                        placeholder="(00) 00000-0000"
+                        aria-label={`Número do telefone ${idx + 1}`}
+                        className="flex-1 min-h-[40px] px-3 py-1.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                      />
+                      <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setWhatsappIndex(idx)}
+                          className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            phone.isWhatsapp
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-white border border-slate-300 text-slate-600 hover:border-emerald-500 hover:text-emerald-700'
+                          }`}
+                        >
+                          <WhatsAppIcon className="w-3.5 h-3.5" />
+                          {phone.isWhatsapp ? 'WhatsApp ativo' : 'Usar no WhatsApp'}
+                        </button>
+                        {draft.clientPhones.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removePhoneItem(idx)}
+                            aria-label={`Remover telefone ${idx + 1}`}
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
 
               <div className="sm:col-span-2">

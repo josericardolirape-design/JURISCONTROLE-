@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Mic,
   Pencil,
   Plus,
   Printer,
@@ -13,19 +14,25 @@ import {
   X,
 } from 'lucide-react';
 import {
+  buildWhatsAppUrl,
   classifyAlert,
   exportCasesToCsv,
   formatDateBr,
   getCaseMissingFields,
+  getCasePhones,
+  getWhatsappPhone,
   safeExternalUrl,
 } from '../lib/legalUtils';
-import { CASE_STATUSES, CAUSE_TYPES, type LegalCase, type Installment } from '../types/legal';
+import { CASE_STATUSES, CAUSE_TYPES, type CaseAudio, type LegalCase, type Installment } from '../types/legal';
+import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface CasesViewProps {
   cases: LegalCase[];
   installments: Installment[];
+  caseAudios: CaseAudio[];
   alertDaysAhead: number;
   onSelectCase: (legalCase: LegalCase) => void;
+  onOpenAudios: (legalCase: LegalCase) => void;
   onEditCase: (legalCase: LegalCase) => void;
   onNewCase: () => void;
   onOpenScanner: () => void;
@@ -40,8 +47,10 @@ function onlyDigits(value: string): string {
 export function CasesView({
   cases,
   installments,
+  caseAudios,
   alertDaysAhead,
   onSelectCase,
+  onOpenAudios,
   onEditCase,
   onNewCase,
   onOpenScanner,
@@ -110,6 +119,14 @@ export function CasesView({
     return count;
   }, [missingByCase]);
 
+  const audioCountByCase = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const a of caseAudios) {
+      map.set(a.caseId, (map.get(a.caseId) ?? 0) + 1);
+    }
+    return map;
+  }, [caseAudios]);
+
   const filtered = useMemo(() => {
     const rawTerm = search.trim().toLowerCase();
     const digitTerm = onlyDigits(rawTerm);
@@ -130,10 +147,14 @@ export function CasesView({
 
       if (!rawTerm) return true;
 
+      const phones = getCasePhones(c);
+      const phoneMatch = phones.some((p) => p.number.toLowerCase().includes(rawTerm));
+
       const textMatch =
         c.clientName.toLowerCase().includes(rawTerm) ||
         c.clientCpf.toLowerCase().includes(rawTerm) ||
         c.clientPhone.toLowerCase().includes(rawTerm) ||
+        phoneMatch ||
         c.clientAddress.toLowerCase().includes(rawTerm) ||
         c.processNumber.toLowerCase().includes(rawTerm) ||
         c.courtCode.toLowerCase().includes(rawTerm) ||
@@ -148,6 +169,7 @@ export function CasesView({
         return (
           onlyDigits(c.clientCpf).includes(digitTerm) ||
           onlyDigits(c.clientPhone).includes(digitTerm) ||
+          phones.some((p) => onlyDigits(p.number).includes(digitTerm)) ||
           onlyDigits(c.processNumber).includes(digitTerm)
         );
       }
@@ -234,28 +256,49 @@ export function CasesView({
         </div>
       ) : (
         <>
-          {/* Busca principal em destaque + filtros rápidos */}
+          {/* Ações do departamento Processos + Busca principal */}
           <div className="space-y-3 no-print">
-            <div className="relative">
-              <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar cliente, CPF, telefone, nº do processo ou tribunal (aceita sem pontos)..."
-                aria-label="Buscar processos"
-                className="w-full min-h-[48px] pl-12 pr-11 py-2.5 text-sm sm:text-base bg-white border border-slate-300 rounded-xl shadow-xs focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
-              />
-              {search && (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Buscar cliente, CPF, telefone, nº do processo ou tribunal..."
+                  aria-label="Buscar processos"
+                  className="w-full min-h-[46px] pl-12 pr-11 py-2 text-sm sm:text-base bg-white border border-slate-300 rounded-xl shadow-xs focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    aria-label="Limpar busca"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setSearch('')}
-                  aria-label="Limpar busca"
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                  onClick={onOpenScanner}
+                  className="btn-soft-3d min-h-[46px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  <Camera className="w-4 h-4 text-blue-700" />
+                  Digitalizar docs
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={onNewCase}
+                  className="btn-primary-3d min-h-[46px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Novo processo
+                </button>
+              </div>
             </div>
 
             {/* Filtros de status em 1 clique + seletores compactos e ações */}
@@ -399,6 +442,11 @@ export function CasesView({
                         };
                         const missing = missingByCase.get(c.id) ?? [];
                         const link = safeExternalUrl(c.processUrl);
+                        const waPhone = getWhatsappPhone(c);
+                        const waUrl = buildWhatsAppUrl(
+                          waPhone,
+                          `Olá ${c.clientName}, aqui é do escritório jurídico referente ao seu processo${c.processNumber ? ` ${c.processNumber}` : ''}.`,
+                        );
                         return (
                           <tr
                             key={c.id}
@@ -409,7 +457,7 @@ export function CasesView({
                               <p className="font-semibold text-slate-900">{c.clientName}</p>
                               <p className="text-xs font-mono text-slate-500 tabular-nums mt-0.5">
                                 {c.clientCpf || 'CPF pendente'}
-                                {c.clientPhone ? ` · ${c.clientPhone}` : ''}
+                                {waPhone ? ` · ${waPhone}` : ''}
                               </p>
                             </td>
                             <td className="py-3.5 px-4">
@@ -473,7 +521,35 @@ export function CasesView({
                               )}
                             </td>
                             <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-3">
+                              <div className="inline-flex items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenAudios(c);
+                                  }}
+                                  title="Abrir áudios deste processo"
+                                  aria-label={`Áudios de ${c.clientName}`}
+                                  className="min-h-[32px] inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-800 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer no-print"
+                                >
+                                  <Mic className="w-3.5 h-3.5" />
+                                  <span className="font-mono tabular-nums">
+                                    {audioCountByCase.get(c.id) ?? 0}
+                                  </span>
+                                </button>
+                                {waUrl && (
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    title={`Abrir WhatsApp (${waPhone})`}
+                                    aria-label={`Conversar com ${c.clientName} no WhatsApp`}
+                                    className="w-8 h-8 rounded-lg inline-flex items-center justify-center bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white transition-colors shrink-0 no-print"
+                                  >
+                                    <WhatsAppIcon className="w-4 h-4" />
+                                  </a>
+                                )}
                                 {c.status !== 'Encerrado' && (
                                   <button
                                     type="button"
@@ -519,6 +595,11 @@ export function CasesView({
                     };
                     const missing = missingByCase.get(c.id) ?? [];
                     const link = safeExternalUrl(c.processUrl);
+                    const waPhone = getWhatsappPhone(c);
+                    const waUrl = buildWhatsAppUrl(
+                      waPhone,
+                      `Olá ${c.clientName}, aqui é do escritório jurídico referente ao seu processo${c.processNumber ? ` ${c.processNumber}` : ''}.`,
+                    );
                     return (
                       <div
                         key={c.id}
@@ -582,6 +663,33 @@ export function CasesView({
                           )}
 
                           <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenAudios(c);
+                              }}
+                              aria-label={`Áudios de ${c.clientName}`}
+                              className="inline-flex items-center gap-1 font-medium text-slate-700 hover:text-blue-700 whitespace-nowrap shrink-0 cursor-pointer no-print"
+                            >
+                              <Mic className="w-3.5 h-3.5" />
+                              <span className="tabular-nums">
+                                Áudios ({audioCountByCase.get(c.id) ?? 0})
+                              </span>
+                            </button>
+                            {waUrl && (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                aria-label={`Conversar com ${c.clientName} no WhatsApp`}
+                                className="inline-flex items-center gap-1 font-semibold text-emerald-700 whitespace-nowrap shrink-0 no-print"
+                              >
+                                <WhatsAppIcon className="w-4 h-4 text-emerald-600" />
+                                Zap
+                              </a>
+                            )}
                             {c.processNumber && (
                               <button
                                 type="button"

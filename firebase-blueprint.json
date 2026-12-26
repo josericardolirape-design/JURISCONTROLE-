@@ -34,7 +34,11 @@
         "clientPhone": {
           "type": "string",
           "maxLength": 30,
-          "description": "Telefone ou WhatsApp de contato."
+          "description": "Telefone principal ou WhatsApp de contato (mantido em sincronia com clientPhones)."
+        },
+        "clientPhones": {
+          "type": "array",
+          "description": "Lista limitada (máx. 8) de telefones do cliente com indicação de qual é o WhatsApp."
         },
         "causeType": {
           "type": "string",

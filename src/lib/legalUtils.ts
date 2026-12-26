@@ -1,4 +1,11 @@
-import type { AlertLevel, Installment, InstallmentSplit, LegalCase, ScheduleInterval } from '../types/legal';
+import type {
+  AlertLevel,
+  ClientPhone,
+  Installment,
+  InstallmentSplit,
+  LegalCase,
+  ScheduleInterval,
+} from '../types/legal';
 
 export interface CourtOption {
   code: string;
@@ -502,10 +509,59 @@ export function exportCasesToCsv(cases: LegalCase[], installments: Installment[]
   URL.revokeObjectURL(url);
 }
 
+export function getCasePhones(
+  legalCase: Pick<LegalCase, 'clientPhone' | 'clientPhones'>,
+): ClientPhone[] {
+  if (Array.isArray(legalCase.clientPhones) && legalCase.clientPhones.length > 0) {
+    const cleaned = legalCase.clientPhones
+      .filter((p) => p && typeof p.number === 'string' && p.number.trim().length > 0)
+      .map((p) => ({
+        label: (p.label || '').trim().slice(0, 30),
+        number: p.number.trim().slice(0, 30),
+        isWhatsapp: Boolean(p.isWhatsapp),
+      }));
+    if (cleaned.length > 0) return cleaned;
+  }
+  const single = (legalCase.clientPhone || '').trim();
+  if (!single) return [];
+  return [{ label: 'Principal', number: single, isWhatsapp: true }];
+}
+
+export function getWhatsappPhone(
+  legalCase: Pick<LegalCase, 'clientPhone' | 'clientPhones'>,
+): string {
+  const phones = getCasePhones(legalCase);
+  if (phones.length === 0) return '';
+  const chosen = phones.find((p) => p.isWhatsapp && p.number.replace(/\D/g, '').length >= 8);
+  if (chosen) return chosen.number;
+  const firstValid = phones.find((p) => p.number.replace(/\D/g, '').length >= 8);
+  return firstValid ? firstValid.number : phones[0].number;
+}
+
+export function getPrimaryPhone(
+  legalCase: Pick<LegalCase, 'clientPhone' | 'clientPhones'>,
+): string {
+  return getWhatsappPhone(legalCase) || (legalCase.clientPhone || '').trim();
+}
+
+export function buildWhatsAppUrl(phone: string, message?: string): string | null {
+  let digits = (phone || '').replace(/\D/g, '');
+  if (digits.length < 8) return null;
+  if (digits.startsWith('0')) digits = digits.replace(/^0+/, '');
+  if (digits.length === 10 || digits.length === 11) {
+    digits = `55${digits}`;
+  }
+  const base = `https://wa.me/${digits}`;
+  if (message && message.trim()) {
+    return `${base}?text=${encodeURIComponent(message.trim())}`;
+  }
+  return base;
+}
+
 export function getCaseMissingFields(
   legalCase: Pick<
     LegalCase,
-    'clientCpf' | 'clientPhone' | 'clientAddress' | 'processNumber' | 'feeTotal'
+    'clientCpf' | 'clientPhone' | 'clientPhones' | 'clientAddress' | 'processNumber' | 'feeTotal'
   >,
 ): string[] {
   const missing: string[] = [];
@@ -513,7 +569,7 @@ export function getCaseMissingFields(
   if (!cpf || !isValidCpf(cpf)) {
     missing.push('CPF');
   }
-  if (!(legalCase.clientPhone || '').trim()) {
+  if (getCasePhones(legalCase).length === 0) {
     missing.push('Telefone');
   }
   if ((legalCase.clientAddress || '').trim().length < 5) {

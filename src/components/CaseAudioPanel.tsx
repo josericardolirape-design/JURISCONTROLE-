@@ -35,6 +35,7 @@ interface CaseAudioPanelProps {
     driveWebViewLink: string,
   ) => Promise<void>;
   onDeleteAudio: (audioId: string) => Promise<void>;
+  onAudioActiveChange?: (active: boolean) => void;
 }
 
 function pickSupportedAudioMime(): string {
@@ -77,6 +78,7 @@ export function CaseAudioPanel({
   onUpdateAudioTitle,
   onUpdateAudioDrive,
   onDeleteAudio,
+  onAudioActiveChange,
 }: CaseAudioPanelProps) {
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -97,6 +99,14 @@ export function CaseAudioPanel({
   const startedAtRef = useRef<number>(0);
   const discardRef = useRef<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isAudioBusy = recording || Boolean(playingId);
+  useEffect(() => {
+    onAudioActiveChange?.(isAudioBusy);
+    return () => {
+      onAudioActiveChange?.(false);
+    };
+  }, [isAudioBusy, onAudioActiveChange]);
 
   // Limpa gravação e URLs de áudio ao fechar o modal
   useEffect(() => {

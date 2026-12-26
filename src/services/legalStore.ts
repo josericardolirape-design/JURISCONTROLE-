@@ -23,6 +23,7 @@ import {
   type CaseAudio,
   type CaseFormDraft,
   type CaseNote,
+  type ClientPhone,
   type Colleague,
   type CustomInstallmentDraft,
   type Installment,
@@ -74,6 +75,50 @@ function sanitizeSplits(isSplit: boolean, splits?: InstallmentSplit[]): {
   return {
     isSplit: clean.length > 0,
     splits: clean,
+  };
+}
+
+function sanitizeClientPhones(
+  rawPhones?: ClientPhone[],
+  fallbackSinglePhone?: string,
+): { clientPhones: ClientPhone[]; clientPhone: string } {
+  const list = Array.isArray(rawPhones) ? rawPhones : [];
+  let clean = list
+    .slice(0, SCHEMA_LIMITS.MAX_PHONES)
+    .map((p) => ({
+      label: sanitizeString(p.label || '', SCHEMA_LIMITS.MAX_PHONE),
+      number: sanitizeString(p.number || '', SCHEMA_LIMITS.MAX_PHONE),
+      isWhatsapp: Boolean(p.isWhatsapp),
+    }))
+    .filter((p) => p.number.length > 0);
+
+  if (clean.length === 0 && fallbackSinglePhone && fallbackSinglePhone.trim()) {
+    clean = [
+      {
+        label: 'Principal',
+        number: sanitizeString(fallbackSinglePhone, SCHEMA_LIMITS.MAX_PHONE),
+        isWhatsapp: true,
+      },
+    ];
+  }
+
+  if (clean.length > 0 && !clean.some((p) => p.isWhatsapp)) {
+    clean[0] = { ...clean[0], isWhatsapp: true };
+  } else if (clean.filter((p) => p.isWhatsapp).length > 1) {
+    let foundFirst = false;
+    clean = clean.map((p) => {
+      if (p.isWhatsapp && !foundFirst) {
+        foundFirst = true;
+        return p;
+      }
+      return { ...p, isWhatsapp: false };
+    });
+  }
+
+  const primary = clean.find((p) => p.isWhatsapp)?.number || clean[0]?.number || '';
+  return {
+    clientPhones: clean,
+    clientPhone: sanitizeString(primary, SCHEMA_LIMITS.MAX_PHONE),
   };
 }
 
@@ -233,12 +278,15 @@ export async function createCaseWithInstallments(
   const batch = writeBatch(db);
   const caseRef = doc(db, 'cases', caseId);
 
+  const phonePayload = sanitizeClientPhones(draft.clientPhones, draft.clientPhone);
+
   batch.set(caseRef, {
     ownerId: uid,
     clientName: cleanName,
     clientCpf: sanitizeString(draft.clientCpf, 14),
     clientAddress: sanitizeString(draft.clientAddress, SCHEMA_LIMITS.MAX_ADDRESS),
-    clientPhone: sanitizeString(draft.clientPhone, SCHEMA_LIMITS.MAX_PHONE),
+    clientPhone: phonePayload.clientPhone,
+    clientPhones: phonePayload.clientPhones,
     causeType: draft.causeType,
     processNumber: cleanProcessNumber,
     courtCode: cleanCourt,
@@ -307,11 +355,14 @@ export async function updateCaseDetails(
   const batch = writeBatch(db);
   const caseRef = doc(db, 'cases', caseId);
 
+  const phonePayload = sanitizeClientPhones(draft.clientPhones, draft.clientPhone);
+
   batch.update(caseRef, {
     clientName: cleanName,
     clientCpf: sanitizeString(draft.clientCpf, 14),
     clientAddress: sanitizeString(draft.clientAddress, SCHEMA_LIMITS.MAX_ADDRESS),
-    clientPhone: sanitizeString(draft.clientPhone, SCHEMA_LIMITS.MAX_PHONE),
+    clientPhone: phonePayload.clientPhone,
+    clientPhones: phonePayload.clientPhones,
     causeType: draft.causeType,
     processNumber: cleanProcessNumber,
     courtCode: cleanCourt,
@@ -443,6 +494,58 @@ export async function updateInstallmentFields(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function applyColleagueSplitToInstallments(
+  targetInstallments: Installment[],
+  colleague: Colleague,
+  percentage: number,
+): Promise<{ updatedCount: number; skippedOverLimitCount: number }> {
+  const cleanPct = Math.max(0, Math.min(100, Number((Number(percentage) || 0).toFixed(2))));
+  const batch = writeBatch(db);
+  let updatedCount = 0;
+  let skippedOverLimitCount = 0;
+
+  for (const inst of targetInstallments) {
+    const existingSplits = Array.isArray(inst.splits) ? inst.splits : [];
+    const others = existingSplits.filter((s) => s.colleagueId !== colleague.id);
+    const othersPct = others.reduce((sum, s) => sum + (s.percentage || 0), 0);
+
+    if (cleanPct > 0 && othersPct + cleanPct > 100.001) {
+      skippedOverLimitCount += 1;
+      continue;
+    }
+
+    const nextSplitsRaw: InstallmentSplit[] =
+      cleanPct > 0
+        ? [
+            ...others,
+            {
+              colleagueId: colleague.id,
+              name: colleague.name,
+              oabNumber: colleague.oabNumber || '',
+              percentage: cleanPct,
+            },
+          ]
+        : others;
+
+    const splitPayload = sanitizeSplits(nextSplitsRaw.length > 0, nextSplitsRaw);
+    batch.update(doc(db, 'installments', inst.id), {
+      isSplit: splitPayload.isSplit,
+      splits: splitPayload.splits,
+      updatedAt: serverTimestamp(),
+    });
+    updatedCount += 1;
+  }
+
+  if (updatedCount > 0) {
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'installments');
+    }
+  }
+  return { updatedCount, skippedOverLimitCount };
 }
 
 export async function updateCaseNotesText(caseId: string, notes: string): Promise<void> {

@@ -1,23 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
-  BellRing,
-  Camera,
   FolderOpen,
   LogOut,
-  Plus,
   Scale,
   Settings,
+  UserCheck,
   Users,
   Wallet,
 } from 'lucide-react';
-import { AlertsView } from './components/AlertsView';
 import { CaseDetailModal } from './components/CaseDetailModal';
 import { CaseFormView } from './components/CaseFormView';
 import { CasesView } from './components/CasesView';
+import { ClientsView } from './components/ClientsView';
 import { ColleaguesModal } from './components/ColleaguesManager';
-import { FinanceView } from './components/FinanceView';
 import { DocumentScannerModal } from './components/DocumentScannerModal';
+import { DueDateAlertModal } from './components/DueDateAlertModal';
+import { FinanceView } from './components/FinanceView';
 import { LoginView } from './components/LoginView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsView } from './components/SettingsView';
@@ -27,8 +26,9 @@ import {
   getInitialAuthError,
   redirectAuthReadyPromise,
 } from './lib/firebase';
-import { classifyAlert } from './lib/legalUtils';
+import { classifyAlert, getTodayIso } from './lib/legalUtils';
 import {
+  applyColleagueSplitToInstallments,
   createCaseAudioMeta,
   createCaseNote,
   createCaseWithInstallments,
@@ -65,11 +65,14 @@ import type {
 
 const VIEW_TITLES: Record<AppView, string> = {
   processos: 'Processos',
-  atencao: 'Atenção Imediata',
+  clientes: 'Cadastro de Clientes',
   financeiro: 'Financeiro',
   novo: 'Cadastrar Processo',
   config: 'Configurações',
 };
+
+const ALERT_LAST_AUTO_KEY = 'juriscontrole_due_alert_last_shown_ms';
+const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -95,6 +98,10 @@ export default function App() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerCaseId, setScannerCaseId] = useState<string | null>(null);
   const [colleaguesModalOpen, setColleaguesModalOpen] = useState(false);
+  const [alertPopupMode, setAlertPopupMode] = useState<'closed' | 'auto' | 'manual'>('closed');
+  const [dataLoadedOnce, setDataLoadedOnce] = useState(false);
+  const [audioActive, setAudioActive] = useState(false);
+  const [focusAudiosOnOpen, setFocusAudiosOnOpen] = useState(false);
 
   const alertDaysAhead = preferences?.alertDaysAhead ?? 7;
   const defaultCourt = preferences?.defaultCourt ?? 'TJSP';
@@ -159,6 +166,7 @@ export default function App() {
       setCaseNotes(result.caseNotes);
       setCaseAudios(result.caseAudios);
       setPreferences(result.preferences);
+      setDataLoadedOnce(true);
     } catch (err) {
       console.error(err);
       setDataError('Não foi possível carregar os dados do escritório. Tente atualizar a página.');
@@ -179,19 +187,58 @@ export default function App() {
       setSelectedCaseId(null);
       setSelectedCaseMode('processo');
       setEditingCase(null);
+      setAlertPopupMode('closed');
+      setDataLoadedOnce(false);
+      setAudioActive(false);
+      setFocusAudiosOnOpen(false);
       return;
     }
     void loadData(user.uid);
   }, [authReady, user, loadData]);
 
-  const urgentCount = useMemo(
+  const urgentInstallments = useMemo(
     () =>
-      installments.filter((i) => {
-        const level = classifyAlert(i, alertDaysAhead);
-        return level === 'vencida' || level === 'hoje' || level === 'proxima';
-      }).length,
+      installments
+        .filter((i) => {
+          const level = classifyAlert(i, alertDaysAhead);
+          return level === 'vencida' || level === 'hoje' || level === 'proxima';
+        })
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
     [installments, alertDaysAhead],
   );
+
+  // Pop-up automático exibe APENAS vencimentos do próprio dia (atrasados vão ao Alerta Financeiro no dia seguinte)
+  const todayDueInstallments = useMemo(() => {
+    const todayIso = getTodayIso();
+    return installments
+      .filter((i) => !i.paid && i.dueDate === todayIso)
+      .sort((a, b) => a.amount - b.amount);
+  }, [installments]);
+
+  const urgentCount = urgentInstallments.length;
+
+  // Dispara aviso discreto a cada 4 horas (por 15s), somente se não estiver ouvindo/gravando áudio nem digitalizando
+  useEffect(() => {
+    if (!user || !dataLoadedOnce || todayDueInstallments.length === 0) return;
+    if (audioActive || scannerOpen || view === 'novo') return;
+
+    const storageKey = `${ALERT_LAST_AUTO_KEY}_${user.uid}`;
+
+    const tryShowAutoBanner = () => {
+      try {
+        const last = Number(window.localStorage.getItem(storageKey) || '0');
+        if (last > 0 && Date.now() - last < FOUR_HOURS_MS) return;
+        window.localStorage.setItem(storageKey, String(Date.now()));
+      } catch {
+        // Sem localStorage: mostra apenas 1 vez neste ciclo
+      }
+      setAlertPopupMode((prev) => (prev === 'manual' ? prev : 'auto'));
+    };
+
+    tryShowAutoBanner();
+    const intervalId = window.setInterval(tryShowAutoBanner, 15 * 60 * 1000);
+    return () => window.clearInterval(intervalId);
+  }, [user, dataLoadedOnce, todayDueInstallments.length, audioActive, scannerOpen, view]);
 
   const selectedCase = useMemo(
     () => (selectedCaseId ? cases.find((c) => c.id === selectedCaseId) ?? null : null),
@@ -294,6 +341,25 @@ export default function App() {
     await deleteColleague(id);
     await loadData(user.uid);
     showToast('Colega removido.');
+  }
+
+  async function handleApplyColleagueSplit(params: {
+    colleague: Colleague;
+    targetInstallments: Installment[];
+    percentage: number;
+    clientName: string;
+  }) {
+    if (!user) throw new Error('Sessão expirada');
+    const result = await applyColleagueSplitToInstallments(
+      params.targetInstallments,
+      params.colleague,
+      params.percentage,
+    );
+    if (result.updatedCount > 0) {
+      await loadData(user.uid);
+      showToast(`Rateio salvo no Financeiro (${params.clientName}).`);
+    }
+    return result;
   }
 
   async function handleTogglePaid(inst: Installment, nextPaid: boolean) {
@@ -502,8 +568,9 @@ export default function App() {
     setView('novo');
   }
 
-  function openCaseDetail(legalCase: LegalCase, mode: CaseDetailMode) {
+  function openCaseDetail(legalCase: LegalCase, mode: CaseDetailMode, focusAudios = false) {
     setSelectedCaseMode(mode);
+    setFocusAudiosOnOpen(focusAudios);
     setSelectedCaseId(legalCase.id);
   }
 
@@ -544,15 +611,14 @@ export default function App() {
     badge?: number;
   }> = [
     { id: 'processos', label: 'Processos', mobileLabel: 'Processos', icon: FolderOpen },
+    { id: 'clientes', label: 'Cadastro de clientes', mobileLabel: 'Clientes', icon: UserCheck },
     {
-      id: 'atencao',
-      label: 'Atenção imediata',
-      mobileLabel: 'Atenção',
-      icon: BellRing,
+      id: 'financeiro',
+      label: 'Financeiro',
+      mobileLabel: 'Financeiro',
+      icon: Wallet,
       badge: urgentCount,
     },
-    { id: 'financeiro', label: 'Financeiro', mobileLabel: 'Financeiro', icon: Wallet },
-    { id: 'novo', label: 'Novo processo', mobileLabel: 'Novo', icon: Plus },
   ];
 
   const pageHeading = editingCase && view === 'novo' ? 'Editar Processo' : VIEW_TITLES[view];
@@ -578,12 +644,12 @@ export default function App() {
           <nav className="flex-1 p-4 space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const active = view === item.id;
+              const active = view === item.id || (item.id === 'processos' && view === 'novo');
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => (item.id === 'novo' ? openNewCaseForm() : setView(item.id))}
+                  onClick={() => setView(item.id)}
                   className={`w-full min-h-[42px] px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-blue-50 text-blue-800 font-semibold'
@@ -595,11 +661,7 @@ export default function App() {
                     <span className="truncate">{item.label}</span>
                   </span>
                   {typeof item.badge === 'number' && item.badge > 0 && (
-                    <span
-                      className={`font-mono text-xs tabular-nums ${
-                        active ? 'text-blue-800' : 'text-amber-700'
-                      }`}
-                    >
+                    <span className="font-mono text-xs font-bold tabular-nums text-red-700">
                       {item.badge}
                     </span>
                   )}
@@ -607,36 +669,29 @@ export default function App() {
               );
             })}
 
-            <button
-              type="button"
-              onClick={() => openScanner(null)}
-              className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Camera className="w-4 h-4 shrink-0" />
-              <span>Digitalizar docs</span>
-            </button>
+            <div className="pt-3 mt-3 border-t border-slate-100 space-y-1">
+              <button
+                type="button"
+                onClick={() => setColleaguesModalOpen(true)}
+                className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Users className="w-4 h-4 shrink-0" />
+                <span>Colegas (rateio)</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setColleaguesModalOpen(true)}
-              className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Users className="w-4 h-4 shrink-0" />
-              <span>Colegas (rateio)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setView('config')}
-              className={`w-full min-h-[42px] px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                view === 'config'
-                  ? 'bg-blue-50 text-blue-800 font-semibold'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <Settings className="w-4 h-4 shrink-0" />
-              <span>Configurações</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setView('config')}
+                className={`w-full min-h-[42px] px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  view === 'config'
+                    ? 'bg-blue-50 text-blue-800 font-semibold'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <Settings className="w-4 h-4 shrink-0" />
+                <span>Configurações</span>
+              </button>
+            </div>
 
             <PWAInstallButton variant="sidebar" />
           </nav>
@@ -663,7 +718,7 @@ export default function App() {
 
         {/* Conteúdo principal */}
         <div className="flex-1 lg:pl-64 flex flex-col min-w-0 bg-white">
-          {/* Top bar */}
+          {/* Top bar limpa (ações ficam dentro de cada departamento) */}
           <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 no-print">
             <div className="flex items-center gap-2.5 min-w-0">
               <Scale className="w-5 h-5 text-blue-700 lg:hidden shrink-0" />
@@ -674,27 +729,6 @@ export default function App() {
 
             <div className="flex items-center gap-2 shrink-0">
               <PWAInstallButton variant="header" />
-              <button
-                type="button"
-                onClick={() => openScanner(null)}
-                aria-label="Digitalizar documento"
-                className="btn-soft-3d min-h-[38px] lg:min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Camera className="w-4 h-4 text-blue-700" />
-                <span className="hidden sm:inline">Digitalizar</span>
-              </button>
-
-              {view !== 'novo' && (
-                <button
-                  type="button"
-                  onClick={openNewCaseForm}
-                  className="btn-primary-3d min-h-[38px] lg:min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span className="hidden sm:inline">Novo processo</span>
-                  <span className="sm:hidden">Novo</span>
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => setView('config')}
@@ -745,21 +779,23 @@ export default function App() {
                 <CasesView
                   cases={cases}
                   installments={installments}
+                  caseAudios={caseAudios}
                   alertDaysAhead={alertDaysAhead}
-                  onSelectCase={(c) => openCaseDetail(c, 'processo')}
+                  onSelectCase={(c) => openCaseDetail(c, 'processo', false)}
+                  onOpenAudios={(c) => openCaseDetail(c, 'processo', true)}
                   onEditCase={openEditCaseForm}
                   onNewCase={openNewCaseForm}
                   onOpenScanner={() => openScanner(null)}
                 />
               )}
 
-              {view === 'atencao' && (
-                <AlertsView
+              {view === 'clientes' && (
+                <ClientsView
                   cases={cases}
-                  installments={installments}
-                  alertDaysAhead={alertDaysAhead}
-                  onSelectCase={(c) => openCaseDetail(c, 'financeiro')}
-                  onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
+                  onEditCase={openEditCaseForm}
+                  onSelectCase={(c) => openCaseDetail(c, 'processo', false)}
+                  onNewClient={openNewCaseForm}
+                  onOpenScanner={(caseId) => openScanner(caseId)}
                 />
               )}
 
@@ -768,9 +804,12 @@ export default function App() {
                   cases={cases}
                   installments={installments}
                   alertDaysAhead={alertDaysAhead}
-                  onNavigate={setView}
-                  onSelectCase={(c) => openCaseDetail(c, 'financeiro')}
+                  onNewCase={openNewCaseForm}
+                  onSelectCase={(c) => openCaseDetail(c, 'financeiro', false)}
                   onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
+                  onOpenScanner={() => openScanner(null)}
+                  onOpenColleaguesModal={() => setColleaguesModalOpen(true)}
+                  onOpenAlertPopup={() => setAlertPopupMode('manual')}
                 />
               )}
 
@@ -809,19 +848,19 @@ export default function App() {
         </main>
         </div>
 
-        {/* Bottom Navigation Bar (Mobile) — <= 60px height */}
+        {/* Bottom Navigation Bar (Mobile) — 3 departamentos na sequência pedida */}
         <nav
           aria-label="Navegação principal"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-4 safe-bottom no-print"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-3 safe-bottom no-print"
         >
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = view === item.id;
+            const active = view === item.id || (item.id === 'processos' && view === 'novo');
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => (item.id === 'novo' ? openNewCaseForm() : setView(item.id))}
+                onClick={() => setView(item.id)}
                 className={`min-h-[54px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer relative ${
                   active ? 'text-blue-700 font-semibold' : 'text-slate-500 hover:text-slate-900'
                 }`}
@@ -829,7 +868,7 @@ export default function App() {
                 <Icon className="w-5 h-5" />
                 <span className="truncate max-w-full px-1">{item.mobileLabel}</span>
                 {typeof item.badge === 'number' && item.badge > 0 && (
-                  <span className="absolute top-1.5 right-3 font-mono text-[10px] font-bold text-red-700 tabular-nums">
+                  <span className="absolute top-1.5 right-6 font-mono text-[10px] font-bold text-red-700 tabular-nums">
                     {item.badge}
                   </span>
                 )}
@@ -850,7 +889,12 @@ export default function App() {
           caseNotes={selectedNotes}
           caseAudios={selectedAudios}
           alertDaysAhead={alertDaysAhead}
-          onClose={() => setSelectedCaseId(null)}
+          autoFocusAudios={focusAudiosOnOpen}
+          onAudioActiveChange={setAudioActive}
+          onClose={() => {
+            setSelectedCaseId(null);
+            setFocusAudiosOnOpen(false);
+          }}
           onSwitchMode={setSelectedCaseMode}
           onEdit={openEditCaseForm}
           onDelete={handleDeleteCase}
@@ -872,14 +916,42 @@ export default function App() {
         />
       )}
 
-      {/* Janela de cadastro de colegas para rateio */}
+      {/* Janela de cadastro de colegas e vinculação de rateio por nome do beneficiário */}
       {colleaguesModalOpen && (
         <ColleaguesModal
           colleagues={colleagues}
+          cases={cases}
+          installments={installments}
           onCreate={handleCreateColleague}
           onUpdate={handleUpdateColleague}
           onDelete={handleDeleteColleague}
+          onApplySplit={handleApplyColleagueSplit}
           onClose={() => setColleaguesModalOpen(false)}
+        />
+      )}
+
+      {/* Aviso discreto de vencimento (15s a cada 4h para hoje) ou lista manual no Financeiro */}
+      {alertPopupMode === 'auto' && todayDueInstallments.length > 0 && !audioActive && (
+        <DueDateAlertModal
+          variant="auto"
+          installments={todayDueInstallments}
+          cases={cases}
+          alertDaysAhead={alertDaysAhead}
+          onClose={() => setAlertPopupMode('closed')}
+          onGoToFinance={() => setView('financeiro')}
+          onMarkPaid={(inst) => void handleTogglePaid(inst, true)}
+        />
+      )}
+
+      {alertPopupMode === 'manual' && urgentInstallments.length > 0 && (
+        <DueDateAlertModal
+          variant="manual"
+          installments={urgentInstallments}
+          cases={cases}
+          alertDaysAhead={alertDaysAhead}
+          onClose={() => setAlertPopupMode('closed')}
+          onGoToFinance={() => setView('financeiro')}
+          onMarkPaid={(inst) => void handleTogglePaid(inst, true)}
         />
       )}
 
