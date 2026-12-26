@@ -290,14 +290,14 @@ export function CaseDetailModal({
 
   return (
     <div
-      className="dossier-modal-overlay fixed inset-0 z-50 flex justify-end bg-slate-900/35"
+      className="dossier-modal-overlay fixed inset-0 z-50 flex justify-end lg:items-center lg:justify-center lg:p-5 bg-slate-900/40"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={`${mode === 'financeiro' ? 'Financeiro' : 'Processo'} de ${legalCase.clientName}`}
     >
       <div
-        className="dossier-modal-panel w-full max-w-2xl bg-white h-full overflow-y-auto flex flex-col border-l border-slate-200"
+        className="dossier-modal-panel w-full max-w-2xl lg:max-w-6xl xl:max-w-[92vw] 2xl:max-w-7xl bg-white h-full lg:h-[94vh] overflow-y-auto flex flex-col border-l border-slate-200 lg:border lg:rounded-2xl lg:shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header fixo */}
@@ -392,7 +392,8 @@ export function CaseDetailModal({
           )}
 
           {/* ===================== DEPARTAMENTO: PROCESSO ===================== */}
-          <div className={mode === 'processo' ? 'space-y-6' : 'hidden print:block print:space-y-6'}>
+          <div className={mode === 'processo' ? 'space-y-6 lg:grid lg:grid-cols-12 lg:gap-7 lg:items-start lg:space-y-0 print:block print:space-y-6' : 'hidden print:block print:space-y-6'}>
+            <div className="lg:col-span-5 space-y-6">
             {/* Ações rápidas do processo */}
             <div className="space-y-2.5 no-print">
               {processLink && (
@@ -664,7 +665,9 @@ export function CaseDetailModal({
                 </div>
               )}
             </section>
+            </div>
 
+            <div className="lg:col-span-7 space-y-6">
             {/* Bloco de notas e acompanhamento datado */}
             <CaseNotesPanel
               generalNotes={legalCase.notes}
@@ -709,6 +712,7 @@ export function CaseDetailModal({
                   onOpenLibrary();
                 }}
               />
+            </div>
             </div>
 
             {/* Resumo de documentos e áudios apenas no PDF final */}
