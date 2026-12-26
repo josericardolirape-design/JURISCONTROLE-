@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Camera,
   Check,
   Copy,
   Download,
   ExternalLink,
+  Pencil,
   Plus,
   Printer,
   Search,
@@ -13,8 +15,8 @@ import {
 import {
   classifyAlert,
   exportCasesToCsv,
-  formatCurrency,
   formatDateBr,
+  getCaseMissingFields,
   safeExternalUrl,
 } from '../lib/legalUtils';
 import { CASE_STATUSES, CAUSE_TYPES, type LegalCase, type Installment } from '../types/legal';
@@ -24,11 +26,12 @@ interface CasesViewProps {
   installments: Installment[];
   alertDaysAhead: number;
   onSelectCase: (legalCase: LegalCase) => void;
+  onEditCase: (legalCase: LegalCase) => void;
   onNewCase: () => void;
   onOpenScanner: () => void;
 }
 
-type QuickStatusFilter = 'Todos' | 'Com atraso' | (typeof CASE_STATUSES)[number];
+type QuickStatusFilter = 'Todos' | 'Incompletos' | 'Com atraso' | (typeof CASE_STATUSES)[number];
 
 function onlyDigits(value: string): string {
   return value.replace(/\D/g, '');
@@ -39,6 +42,7 @@ export function CasesView({
   installments,
   alertDaysAhead,
   onSelectCase,
+  onEditCase,
   onNewCase,
   onOpenScanner,
 }: CasesViewProps) {
@@ -90,6 +94,22 @@ export function CasesView({
     return count;
   }, [statsByCase]);
 
+  const missingByCase = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const c of cases) {
+      map.set(c.id, getCaseMissingFields(c));
+    }
+    return map;
+  }, [cases]);
+
+  const incompleteCaseCount = useMemo(() => {
+    let count = 0;
+    for (const list of missingByCase.values()) {
+      if (list.length > 0) count += 1;
+    }
+    return count;
+  }, [missingByCase]);
+
   const filtered = useMemo(() => {
     const rawTerm = search.trim().toLowerCase();
     const digitTerm = onlyDigits(rawTerm);
@@ -98,7 +118,10 @@ export function CasesView({
       if (causeFilter !== 'Todas' && c.causeType !== causeFilter) return false;
       if (courtFilter !== 'Todos' && c.courtCode !== courtFilter) return false;
 
-      if (statusFilter === 'Com atraso') {
+      if (statusFilter === 'Incompletos') {
+        const missing = missingByCase.get(c.id) ?? [];
+        if (missing.length === 0) return false;
+      } else if (statusFilter === 'Com atraso') {
         const st = statsByCase.get(c.id);
         if (!st || st.overdueCount === 0) return false;
       } else if (statusFilter !== 'Todos' && c.status !== statusFilter) {
@@ -131,7 +154,7 @@ export function CasesView({
 
       return false;
     });
-  }, [cases, search, causeFilter, courtFilter, statusFilter, statsByCase]);
+  }, [cases, search, causeFilter, courtFilter, statusFilter, statsByCase, missingByCase]);
 
   const hasActiveFilters =
     Boolean(search.trim()) ||
@@ -160,6 +183,9 @@ export function CasesView({
 
   const quickTabs: Array<{ id: QuickStatusFilter; label: string; count?: number }> = [
     { id: 'Todos', label: 'Todos', count: cases.length },
+    ...(incompleteCaseCount > 0
+      ? [{ id: 'Incompletos' as QuickStatusFilter, label: 'Incompletos', count: incompleteCaseCount }]
+      : []),
     ...(overdueCaseCount > 0
       ? [{ id: 'Com atraso' as QuickStatusFilter, label: 'Com atraso', count: overdueCaseCount }]
       : []),
@@ -251,7 +277,9 @@ export function CasesView({
                       {typeof item.count === 'number' && (
                         <span
                           className={`font-mono ml-1 tabular-nums ${
-                            item.id === 'Com atraso' ? 'text-red-700' : 'opacity-70'
+                            item.id === 'Com atraso' || item.id === 'Incompletos'
+                              ? 'text-red-700'
+                              : 'opacity-70'
                           }`}
                         >
                           {item.count}
@@ -357,8 +385,8 @@ export function CasesView({
                         <th className="py-3 px-4">Processo / Tribunal</th>
                         <th className="py-3 px-4">Status</th>
                         <th className="py-3 px-4">Próx. vencimento</th>
-                        <th className="py-3 px-4 text-right">Honorários</th>
-                        <th className="py-3 px-5 text-right">Autos</th>
+                        <th className="py-3 px-4">Cadastro</th>
+                        <th className="py-3 px-5 text-right">Ações</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -369,6 +397,7 @@ export function CasesView({
                           overdueCount: 0,
                           nextDue: null,
                         };
+                        const missing = missingByCase.get(c.id) ?? [];
                         const link = safeExternalUrl(c.processUrl);
                         return (
                           <tr
@@ -379,7 +408,7 @@ export function CasesView({
                             <td className="py-3.5 px-5">
                               <p className="font-semibold text-slate-900">{c.clientName}</p>
                               <p className="text-xs font-mono text-slate-500 tabular-nums mt-0.5">
-                                {c.clientCpf}
+                                {c.clientCpf || 'CPF pendente'}
                                 {c.clientPhone ? ` · ${c.clientPhone}` : ''}
                               </p>
                             </td>
@@ -428,27 +457,49 @@ export function CasesView({
                                   {formatDateBr(st.nextDue)}
                                 </span>
                               ) : (
-                                <span className="text-emerald-700 font-medium">Quitado</span>
+                                <span className="text-slate-500">—</span>
                               )}
                             </td>
-                            <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                              {formatCurrency(c.feeTotal)}
+                            <td className="py-3.5 px-4 text-xs">
+                              {missing.length > 0 ? (
+                                <div className="flex items-center gap-1.5 text-red-700">
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="font-medium leading-tight">
+                                    Incompleto ({missing.join(', ')})
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-emerald-700 font-medium">Completo</span>
+                              )}
                             </td>
                             <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                              {link ? (
-                                <a
-                                  href={link}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
-                                >
-                                  Abrir autos
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                </a>
-                              ) : (
-                                <span className="text-xs text-slate-400">—</span>
-                              )}
+                              <div className="inline-flex items-center gap-3">
+                                {c.status !== 'Encerrado' && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onEditCase(c);
+                                    }}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer no-print"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                    {missing.length > 0 ? 'Completar' : 'Editar'}
+                                  </button>
+                                )}
+                                {link && (
+                                  <a
+                                    href={link}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
+                                  >
+                                    Autos
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -466,6 +517,7 @@ export function CasesView({
                       overdueCount: 0,
                       nextDue: null,
                     };
+                    const missing = missingByCase.get(c.id) ?? [];
                     const link = safeExternalUrl(c.processUrl);
                     return (
                       <div
@@ -490,15 +542,11 @@ export function CasesView({
                             <span className="font-mono text-xs text-slate-600 tabular-nums shrink-0">
                               {formatDateBr(st.nextDue)}
                             </span>
-                          ) : (
-                            <span className="text-xs font-medium text-emerald-700 shrink-0">
-                              Quitado
-                            </span>
-                          )}
+                          ) : null}
                         </div>
 
                         <div className="text-xs font-mono text-slate-500 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span>{c.clientCpf}</span>
+                          <span>{c.clientCpf || 'CPF pendente'}</span>
                           {c.processNumber && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -507,10 +555,31 @@ export function CasesView({
                           )}
                         </div>
 
+                        {missing.length > 0 && (
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-red-700">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>Cadastro incompleto: falta {missing.join(', ')}</span>
+                          </div>
+                        )}
+
                         <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-xs">
-                          <span className="font-mono text-slate-600 tabular-nums">
-                            Honorários: {formatCurrency(c.feeTotal)}
-                          </span>
+                          {c.status !== 'Encerrado' ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onEditCase(c);
+                              }}
+                              className={`inline-flex items-center gap-1 font-medium whitespace-nowrap shrink-0 cursor-pointer no-print ${
+                                missing.length > 0 ? 'text-red-700' : 'text-slate-600'
+                              }`}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              {missing.length > 0 ? 'Completar dados' : 'Editar'}
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">Encerrado</span>
+                          )}
 
                           <div className="flex items-center gap-3">
                             {c.processNumber && (

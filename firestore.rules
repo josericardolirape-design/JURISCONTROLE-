@@ -69,6 +69,12 @@ service cloud.firestore {
       return val is number && val >= 0 && val <= 1000000000;
     }
 
+    function isValidOptionalCpf(val) {
+      return val is string &&
+        val.size() <= 14 &&
+        val.matches('^$|^[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2}$');
+    }
+
     function isValidSplitsList(splits) {
       return splits is list &&
         splits.size() <= 10 &&
@@ -132,8 +138,8 @@ service cloud.firestore {
       isValidId(data.ownerId) &&
       data.ownerId == request.auth.uid &&
       data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
-      data.clientCpf is string && data.clientCpf.size() == 14 && data.clientCpf.matches('^[0-9]{3}\\.[0-9]{3}\\.[0-9]{3}-[0-9]{2}$') &&
-      data.clientAddress is string && data.clientAddress.size() >= 5 && data.clientAddress.size() <= 260 &&
+      isValidOptionalCpf(data.clientCpf) &&
+      data.clientAddress is string && data.clientAddress.size() <= 260 &&
       data.clientPhone is string && data.clientPhone.size() <= 30 &&
       isValidCauseType(data.causeType) &&
       data.processNumber is string && data.processNumber.size() <= 30 &&
@@ -146,7 +152,7 @@ service cloud.firestore {
       data.downPaymentPaid is bool &&
       data.installmentCount is number && data.installmentCount >= 0 && data.installmentCount <= 60 &&
       isValidCaseStatus(data.status) &&
-      data.notes is string && data.notes.size() <= 1000 &&
+      data.notes is string && data.notes.size() <= 4000 &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -197,6 +203,71 @@ service cloud.firestore {
       isValidDateString(data.paidAt) &&
       (!('isSplit' in data) || data.isSplit is bool) &&
       (!('splits' in data) || isValidSplitsList(data.splits)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCaseNote(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'caseId',
+        'entryDate',
+        'text',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId',
+        'caseId',
+        'entryDate',
+        'text',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      isValidId(data.caseId) &&
+      isValidStrictDateString(data.entryDate) &&
+      data.text is string && data.text.size() >= 1 && data.text.size() <= 4000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCaseAudio(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'caseId',
+        'title',
+        'recordedDate',
+        'durationSec',
+        'mimeType',
+        'sizeBytes',
+        'driveFileId',
+        'driveWebViewLink',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId',
+        'caseId',
+        'title',
+        'recordedDate',
+        'durationSec',
+        'mimeType',
+        'sizeBytes',
+        'driveFileId',
+        'driveWebViewLink',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      isValidId(data.caseId) &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+      isValidStrictDateString(data.recordedDate) &&
+      data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 14400 &&
+      data.mimeType is string && data.mimeType.size() <= 80 &&
+      data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 200000000 &&
+      data.driveFileId is string && data.driveFileId.size() <= 128 &&
+      isValidProcessUrl(data.driveWebViewLink) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -297,6 +368,10 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'status',
             'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'notes',
+            'updatedAt'
           ])
         );
 
@@ -353,6 +428,72 @@ service cloud.firestore {
         );
 
       allow delete: if isSignedIn() && isValidId(installmentId) && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /caseNotes/{noteId} (Dated follow-up notes tied to a case owned by user) ---
+    match /caseNotes/{noteId} {
+      allow get: if isSignedIn() && isValidId(noteId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(noteId) &&
+        isValidCaseNote(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/cases/$(incoming().caseId)) &&
+        get(/databases/$(database)/documents/cases/$(incoming().caseId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+        isValidId(noteId) &&
+        isValidCaseNote(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().caseId == existing().caseId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'entryDate',
+          'text',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(noteId) && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /caseAudios/{audioId} (Lightweight audio metadata tied to a case owned by user) ---
+    match /caseAudios/{audioId} {
+      allow get: if isSignedIn() && isValidId(audioId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(audioId) &&
+        isValidCaseAudio(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/cases/$(incoming().caseId)) &&
+        get(/databases/$(database)/documents/cases/$(incoming().caseId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+        isValidId(audioId) &&
+        isValidCaseAudio(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().caseId == existing().caseId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'driveFileId',
+            'driveWebViewLink',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isSignedIn() && isValidId(audioId) && existing().ownerId == request.auth.uid;
     }
 
     // --- Collection: /colleagues/{colleagueId} (Private lawyer colleagues for splits) ---

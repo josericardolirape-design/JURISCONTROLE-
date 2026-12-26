@@ -267,20 +267,19 @@ export function CaseFormView({
     setError(null);
 
     if (draft.clientName.trim().length < SCHEMA_LIMITS.MIN_CLIENT_NAME) {
-      setError('Informe o nome completo do cliente.');
+      setError('Informe ao menos o nome completo do cliente para salvar o cadastro.');
       return;
     }
-    if (!SCHEMA_LIMITS.CPF_PATTERN.test(draft.clientCpf.trim())) {
-      setError('Informe o CPF completo no formato 000.000.000-00.');
-      return;
-    }
-    if (!isValidCpf(draft.clientCpf)) {
-      setError('O CPF digitado não é válido. Confira os dígitos verificadores.');
-      return;
-    }
-    if (draft.clientAddress.trim().length < SCHEMA_LIMITS.MIN_ADDRESS) {
-      setError('Informe o endereço completo do cliente.');
-      return;
+    const trimmedCpf = draft.clientCpf.trim();
+    if (trimmedCpf) {
+      if (!SCHEMA_LIMITS.CPF_PATTERN.test(trimmedCpf)) {
+        setError('Se informar o CPF, preencha no formato 000.000.000-00 (ou deixe em branco para completar depois).');
+        return;
+      }
+      if (!isValidCpf(trimmedCpf)) {
+        setError('O CPF digitado não é válido. Confira os dígitos ou deixe em branco para completar depois.');
+        return;
+      }
     }
     if (draft.processUrl.trim() && !SCHEMA_LIMITS.URL_PATTERN.test(draft.processUrl.trim())) {
       setError('O link do processo deve começar com https:// ou http://.');
@@ -360,7 +359,7 @@ export function CaseFormView({
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-slate-700">CPF *</label>
+                  <label className="text-xs font-medium text-slate-700">CPF</label>
                   {cpfDigits.length === 11 && (
                     <span className={`text-[11px] font-medium ${cpfValid ? 'text-emerald-700' : 'text-red-700'}`}>
                       {cpfValid ? 'CPF válido' : 'CPF inválido'}
@@ -370,7 +369,6 @@ export function CaseFormView({
                 <input
                   type="text"
                   inputMode="numeric"
-                  required
                   value={draft.clientCpf}
                   onChange={(e) => updateField('clientCpf', formatCpf(e.target.value))}
                   placeholder="000.000.000-00"
@@ -397,17 +395,19 @@ export function CaseFormView({
 
               <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Endereço completo *
+                  Endereço completo
                 </label>
                 <input
                   type="text"
-                  required
                   maxLength={SCHEMA_LIMITS.MAX_ADDRESS}
                   value={draft.clientAddress}
                   onChange={(e) => updateField('clientAddress', e.target.value)}
                   placeholder="Rua, número, complemento, bairro, cidade - UF, CEP"
                   className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
                 />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Se faltar CPF, telefone, endereço, CNJ ou honorários, você pode salvar agora e completar depois — o processo ficará marcado com um alerta discreto em vermelho.
+                </p>
               </div>
             </div>
           </section>

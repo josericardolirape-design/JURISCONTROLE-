@@ -1,0 +1,560 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  CloudUpload,
+  Download,
+  ExternalLink,
+  Mic,
+  Paperclip,
+  Play,
+  Square,
+  Trash2,
+} from 'lucide-react';
+import { authorizeGoogleDrive, getDriveAccessToken } from '../lib/firebase';
+import { formatDateBr, formatDuration, getTodayIso, safeExternalUrl } from '../lib/legalUtils';
+import { deleteAudioBlob, getAudioBlob, saveAudioBlob } from '../services/audioStore';
+import { formatBytes, uploadFileToDrive } from '../services/driveService';
+import type { CaseAudio } from '../types/legal';
+
+interface CaseAudioPanelProps {
+  caseId: string;
+  clientName: string;
+  audios: CaseAudio[];
+  isLocked: boolean;
+  onCreateAudio: (meta: {
+    id: string;
+    title: string;
+    recordedDate: string;
+    durationSec: number;
+    mimeType: string;
+    sizeBytes: number;
+  }) => Promise<CaseAudio>;
+  onUpdateAudioTitle: (audioId: string, title: string) => Promise<void>;
+  onUpdateAudioDrive: (
+    audioId: string,
+    driveFileId: string,
+    driveWebViewLink: string,
+  ) => Promise<void>;
+  onDeleteAudio: (audioId: string) => Promise<void>;
+}
+
+function pickSupportedAudioMime(): string {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return '';
+}
+
+function extensionFromMime(mime: string): string {
+  const lower = mime.toLowerCase();
+  if (lower.includes('mp4') || lower.includes('m4a')) return 'm4a';
+  if (lower.includes('ogg')) return 'ogg';
+  if (lower.includes('mpeg') || lower.includes('mp3')) return 'mp3';
+  if (lower.includes('wav')) return 'wav';
+  return 'webm';
+}
+
+function makeAudioId(): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 14)
+      : Math.random().toString(36).slice(2, 12);
+  return `aud_${Date.now()}_${rand}`.slice(0, 128);
+}
+
+export function CaseAudioPanel({
+  clientName,
+  audios,
+  isLocked,
+  onCreateAudio,
+  onUpdateAudioTitle,
+  onUpdateAudioDrive,
+  onDeleteAudio,
+}: CaseAudioPanelProps) {
+  const [recording, setRecording] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [playingUrl, setPlayingUrl] = useState<string | null>(null);
+  const [missingLocalId, setMissingLocalId] = useState<string | null>(null);
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState('');
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const startedAtRef = useRef<number>(0);
+  const discardRef = useRef<boolean>(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Limpa gravação e URLs de áudio ao fechar o modal
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) window.clearInterval(timerRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        discardRef.current = true;
+        mediaRecorderRef.current.stop();
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      if (playingUrl) URL.revokeObjectURL(playingUrl);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function stopTracksAndTimer() {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+  }
+
+  async function startRecording() {
+    setError(null);
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setError('Este navegador não permite gravar áudio diretamente. Use "Anexar áudio".');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = pickSupportedAudioMime();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      streamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      chunksRef.current = [];
+      discardRef.current = false;
+      startedAtRef.current = Date.now();
+      setElapsedSec(0);
+      setRecording(true);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          chunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const finalDuration = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+        const finalMime = recorder.mimeType || mimeType || 'audio/webm';
+        const shouldDiscard = discardRef.current;
+        const blob = new Blob(chunksRef.current, { type: finalMime });
+        chunksRef.current = [];
+        stopTracksAndTimer();
+        setRecording(false);
+        setElapsedSec(0);
+
+        if (shouldDiscard || blob.size === 0) return;
+        void persistAudioBlob(
+          blob,
+          `Áudio ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
+          finalDuration,
+          finalMime,
+        );
+      };
+
+      recorder.start(500);
+      timerRef.current = window.setInterval(() => {
+        setElapsedSec(Math.round((Date.now() - startedAtRef.current) / 1000));
+      }, 500);
+    } catch {
+      stopTracksAndTimer();
+      setRecording(false);
+      setError(
+        'Permissão de microfone negada ou indisponível. Libere o microfone no navegador ou use "Anexar áudio".',
+      );
+    }
+  }
+
+  function stopRecording(discard = false) {
+    discardRef.current = discard;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    } else {
+      stopTracksAndTimer();
+      setRecording(false);
+      setElapsedSec(0);
+    }
+  }
+
+  async function persistAudioBlob(
+    blob: Blob,
+    title: string,
+    durationSec: number,
+    mimeType: string,
+  ) {
+    setSaving(true);
+    setError(null);
+    const id = makeAudioId();
+    try {
+      await saveAudioBlob(id, blob);
+      await onCreateAudio({
+        id,
+        title,
+        recordedDate: getTodayIso(),
+        durationSec,
+        mimeType,
+        sizeBytes: blob.size,
+      });
+    } catch {
+      await deleteAudioBlob(id);
+      setError('Não foi possível salvar a gravação neste processo.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleAttachFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024) {
+      setError('Arquivo de áudio muito grande (limite de 50 MB).');
+      return;
+    }
+    const cleanName = file.name.replace(/\.[^/.]+$/, '').slice(0, 120) || 'Áudio anexado';
+    await persistAudioBlob(file, cleanName, 0, file.type || 'audio/webm');
+  }
+
+  async function handlePlay(audio: CaseAudio) {
+    setError(null);
+    setMissingLocalId(null);
+    if (playingId === audio.id) {
+      if (playingUrl) URL.revokeObjectURL(playingUrl);
+      setPlayingId(null);
+      setPlayingUrl(null);
+      return;
+    }
+    const blob = await getAudioBlob(audio.id);
+    if (!blob) {
+      setMissingLocalId(audio.id);
+      return;
+    }
+    if (playingUrl) URL.revokeObjectURL(playingUrl);
+    const nextUrl = URL.createObjectURL(blob);
+    setPlayingUrl(nextUrl);
+    setPlayingId(audio.id);
+  }
+
+  async function handleDownload(audio: CaseAudio) {
+    const blob = await getAudioBlob(audio.id);
+    if (!blob) {
+      setMissingLocalId(audio.id);
+      return;
+    }
+    const ext = extensionFromMime(audio.mimeType);
+    const safeTitle = (audio.title || 'audio').replace(/[^a-zA-Z0-9_\- ]/g, '').trim() || 'audio';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeTitle}-${audio.recordedDate}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleUploadToDrive(audio: CaseAudio) {
+    setError(null);
+    setMissingLocalId(null);
+    const blob = await getAudioBlob(audio.id);
+    if (!blob) {
+      setMissingLocalId(audio.id);
+      return;
+    }
+    setUploadingId(audio.id);
+    try {
+      if (!getDriveAccessToken()) {
+        await authorizeGoogleDrive();
+      }
+      const ext = extensionFromMime(audio.mimeType);
+      const safeClient = clientName.replace(/[^a-zA-Z0-9_\- ]/g, '').trim().slice(0, 40) || 'cliente';
+      const safeTitle = audio.title.replace(/[^a-zA-Z0-9_\- ]/g, '').trim().slice(0, 40) || 'audio';
+      const uploaded = await uploadFileToDrive({
+        blob,
+        filename: `${safeClient} - ${safeTitle} (${audio.recordedDate}).${ext}`,
+        mimeType: audio.mimeType || 'audio/webm',
+      });
+      await onUpdateAudioDrive(audio.id, uploaded.id, uploaded.webViewLink || '');
+    } catch {
+      setError('Não foi possível enviar o áudio ao Google Drive. Autorize o acesso e tente novamente.');
+    } finally {
+      setUploadingId(null);
+    }
+  }
+
+  async function handleSaveTitle(audioId: string) {
+    const trimmed = titleDraft.trim();
+    if (!trimmed) {
+      setEditingTitleId(null);
+      return;
+    }
+    await onUpdateAudioTitle(audioId, trimmed);
+    setEditingTitleId(null);
+  }
+
+  async function handleDelete(audio: CaseAudio) {
+    if (playingId === audio.id) {
+      if (playingUrl) URL.revokeObjectURL(playingUrl);
+      setPlayingId(null);
+      setPlayingUrl(null);
+    }
+    await onDeleteAudio(audio.id);
+    await deleteAudioBlob(audio.id);
+    setConfirmDeleteId(null);
+  }
+
+  return (
+    <section className="space-y-3 no-print">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold text-slate-500">
+          Áudios rápidos ({audios.length})
+        </h3>
+        {!isLocked && !recording && (
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="audio/*"
+              className="hidden"
+              onChange={(e) => void handleAttachFile(e)}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={saving}
+              className="btn-soft-3d min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Paperclip className="w-3.5 h-3.5" />
+              Anexar
+            </button>
+            <button
+              type="button"
+              onClick={() => void startRecording()}
+              disabled={saving}
+              className="btn-soft-3d min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Mic className="w-3.5 h-3.5 text-slate-700" />
+              Gravar áudio
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Barra discreta de gravação */}
+      {recording && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300">
+          <div className="flex items-center gap-2 text-xs text-slate-800">
+            <Mic className="w-3.5 h-3.5 text-red-700 shrink-0" />
+            <span className="font-medium">Gravando</span>
+            <span className="font-mono font-semibold tabular-nums">
+              {formatDuration(elapsedSec)}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => stopRecording(true)}
+              className="min-h-[32px] px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => stopRecording(false)}
+              className="btn-primary-3d min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              Parar e salvar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {saving && (
+        <p className="text-xs text-slate-500">Salvando gravação...</p>
+      )}
+
+      {error && (
+        <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+          {error}
+        </p>
+      )}
+
+      {audios.length === 0 && !recording ? (
+        <p className="text-xs text-slate-500 border border-slate-200 rounded-xl p-3.5 leading-relaxed">
+          Grave notas de voz rápidas e discretas no computador ou celular. Os arquivos ficam salvos neste aparelho com opção de envio ao Google Drive.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {audios.map((audio) => {
+            const isPlaying = playingId === audio.id && Boolean(playingUrl);
+            const driveLink = safeExternalUrl(audio.driveWebViewLink);
+            return (
+              <div
+                key={audio.id}
+                className="border border-slate-200 rounded-xl px-3.5 py-3 space-y-2 bg-white"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    {editingTitleId === audio.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={titleDraft}
+                          maxLength={120}
+                          onChange={(e) => setTitleDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleSaveTitle(audio.id);
+                          }}
+                          className="min-h-[32px] flex-1 px-2 py-1 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveTitle(audio.id)}
+                          className="text-xs font-semibold text-blue-700 px-2 py-1 cursor-pointer"
+                        >
+                          Salvar
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isLocked) return;
+                          setEditingTitleId(audio.id);
+                          setTitleDraft(audio.title);
+                        }}
+                        className="text-left text-sm font-medium text-slate-900 hover:text-blue-700 truncate max-w-full cursor-pointer"
+                        title="Clique para renomear"
+                      >
+                        {audio.title}
+                      </button>
+                    )}
+                    <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                      {formatDateBr(audio.recordedDate)}
+                      {audio.durationSec > 0 ? ` · ${formatDuration(audio.durationSec)}` : ''}
+                      {audio.sizeBytes > 0 ? ` · ${formatBytes(String(audio.sizeBytes))}` : ''}
+                      {driveLink ? ' · No Google Drive' : ' · Neste aparelho'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handlePlay(audio)}
+                      title={isPlaying ? 'Fechar player' : 'Ouvir áudio'}
+                      aria-label={isPlaying ? 'Fechar player' : 'Ouvir áudio'}
+                      className="min-h-[32px] px-2.5 py-1 inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-800 cursor-pointer"
+                    >
+                      <Play className="w-3 h-3" />
+                      {isPlaying ? 'Fechar' : 'Ouvir'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownload(audio)}
+                      title="Baixar áudio"
+                      aria-label="Baixar áudio"
+                      className="min-h-[32px] w-8 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
+                    {driveLink ? (
+                      <a
+                        href={driveLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Abrir no Google Drive"
+                        aria-label="Abrir no Google Drive"
+                        className="min-h-[32px] w-8 flex items-center justify-center rounded-lg text-blue-700 hover:bg-blue-50"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={uploadingId === audio.id}
+                        onClick={() => void handleUploadToDrive(audio)}
+                        title="Enviar cópia ao Google Drive"
+                        aria-label="Enviar cópia ao Google Drive"
+                        className="min-h-[32px] w-8 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-blue-700 cursor-pointer disabled:opacity-50"
+                      >
+                        <CloudUpload className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {!isLocked && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmDeleteId(confirmDeleteId === audio.id ? null : audio.id)
+                        }
+                        title="Excluir áudio"
+                        aria-label="Excluir áudio"
+                        className="min-h-[32px] w-8 flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {confirmDeleteId === audio.id && (
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+                    <span className="text-red-700 font-medium">Apagar este áudio?</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(audio)}
+                        className="px-2.5 py-1 rounded-lg bg-red-700 text-white font-semibold cursor-pointer"
+                      >
+                        Excluir
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {missingLocalId === audio.id && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    {driveLink
+                      ? 'Arquivo local não está neste aparelho. Abra pelo ícone do Google Drive ao lado.'
+                      : 'Gravação feita em outro aparelho/navegador. Para ouvir em todos os dispositivos, envie ao Google Drive ao gravar.'}
+                  </p>
+                )}
+
+                {isPlaying && playingUrl && (
+                  <audio
+                    controls
+                    autoPlay
+                    src={playingUrl}
+                    className="w-full h-9 mt-1"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

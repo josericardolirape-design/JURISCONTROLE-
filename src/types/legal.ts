@@ -39,21 +39,24 @@ export const SCHEDULE_INTERVALS: Array<{ id: ScheduleInterval; label: string }> 
 export const SCHEMA_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_\-]+$/,
   CPF_PATTERN: /^[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}$/,
+  OPTIONAL_CPF_PATTERN: /^$|^[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}$/,
   DATE_PATTERN: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   OPTIONAL_DATE_PATTERN: /^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   URL_PATTERN: /^$|^https?:\/\/.+$/,
   MAX_CLIENT_NAME: 120,
   MIN_CLIENT_NAME: 2,
   MAX_ADDRESS: 260,
-  MIN_ADDRESS: 5,
+  MIN_ADDRESS: 0,
   MAX_PHONE: 30,
   MAX_PROCESS_NUMBER: 30,
   MAX_COURT_CODE: 20,
   MAX_PROCESS_URL: 500,
-  MAX_NOTES: 1000,
+  MAX_NOTES: 4000,
   MAX_LABEL: 40,
   MAX_OFFICE_NAME: 120,
   MAX_OAB: 40,
+  MAX_AUDIO_TITLE: 120,
+  MAX_AUDIO_DURATION_SEC: 14400,
   MAX_MONEY: 1000000000,
   MAX_INSTALLMENTS: 60,
   MAX_SPLITS: 10,
@@ -129,9 +132,36 @@ export interface UserPreference {
   updatedAt?: unknown;
 }
 
+export interface CaseNote {
+  id: string;
+  ownerId: string;
+  caseId: string;
+  entryDate: string;
+  text: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CaseAudio {
+  id: string;
+  ownerId: string;
+  caseId: string;
+  title: string;
+  recordedDate: string;
+  durationSec: number;
+  mimeType: string;
+  sizeBytes: number;
+  driveFileId: string;
+  driveWebViewLink: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type AlertLevel = 'vencida' | 'hoje' | 'proxima' | 'a_vencer' | 'paga';
 
 export type AppView = 'processos' | 'atencao' | 'financeiro' | 'novo' | 'config';
+
+export type CaseDetailMode = 'processo' | 'financeiro';
 
 export interface CustomInstallmentDraft {
   label: string;

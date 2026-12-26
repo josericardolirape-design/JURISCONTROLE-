@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertCircle,
   Camera,
   Check,
   Copy,
@@ -13,22 +14,45 @@ import {
   classifyAlert,
   formatCurrency,
   formatDateBr,
+  formatDuration,
   getAlertMeta,
+  getCaseMissingFields,
   getSplitBreakdown,
   parseCurrencyInput,
   safeExternalUrl,
 } from '../lib/legalUtils';
-import type { Colleague, Installment, InstallmentSplit, LegalCase } from '../types/legal';
+import type {
+  CaseAudio,
+  CaseDetailMode,
+  CaseNote,
+  Colleague,
+  Installment,
+  InstallmentSplit,
+  LegalCase,
+  UserPreference,
+} from '../types/legal';
+import { CaseAudioPanel } from './CaseAudioPanel';
+import { CaseNotesPanel } from './CaseNotesPanel';
 import { SplitEditor } from './SplitEditor';
 
 interface CaseDetailModalProps {
+  mode: CaseDetailMode;
   legalCase: LegalCase;
+  preferences: UserPreference | null;
   installments: Installment[];
   colleagues: Colleague[];
+  caseNotes: CaseNote[];
+  caseAudios: CaseAudio[];
   alertDaysAhead: number;
   onClose: () => void;
+  onSwitchMode: (mode: CaseDetailMode) => void;
   onEdit: (legalCase: LegalCase) => void;
-  onDelete: (legalCase: LegalCase, installments: Installment[]) => Promise<void>;
+  onDelete: (
+    legalCase: LegalCase,
+    installments: Installment[],
+    notes: CaseNote[],
+    audios: CaseAudio[],
+  ) => Promise<void>;
   onTogglePaid: (inst: Installment, nextPaid: boolean) => void;
   onUpdateInstallment: (
     installmentId: string,
@@ -40,20 +64,55 @@ interface CaseDetailModalProps {
       splits: InstallmentSplit[];
     },
   ) => Promise<void>;
+  onSaveGeneralNotes: (caseId: string, notes: string) => Promise<void>;
+  onAddNote: (caseId: string, data: { entryDate: string; text: string }) => Promise<void>;
+  onUpdateNote: (noteId: string, data: { entryDate: string; text: string }) => Promise<void>;
+  onDeleteNote: (noteId: string) => Promise<void>;
+  onCreateAudio: (
+    caseId: string,
+    meta: {
+      id: string;
+      title: string;
+      recordedDate: string;
+      durationSec: number;
+      mimeType: string;
+      sizeBytes: number;
+    },
+  ) => Promise<CaseAudio>;
+  onUpdateAudioTitle: (audioId: string, title: string) => Promise<void>;
+  onUpdateAudioDrive: (
+    audioId: string,
+    driveFileId: string,
+    driveWebViewLink: string,
+  ) => Promise<void>;
+  onDeleteAudio: (audioId: string) => Promise<void>;
   onScanDocument: (caseId: string) => void;
   onOpenColleaguesModal: () => void;
 }
 
 export function CaseDetailModal({
+  mode,
   legalCase,
+  preferences,
   installments,
   colleagues,
+  caseNotes,
+  caseAudios,
   alertDaysAhead,
   onClose,
+  onSwitchMode,
   onEdit,
   onDelete,
   onTogglePaid,
   onUpdateInstallment,
+  onSaveGeneralNotes,
+  onAddNote,
+  onUpdateNote,
+  onDeleteNote,
+  onCreateAudio,
+  onUpdateAudioTitle,
+  onUpdateAudioDrive,
+  onDeleteAudio,
   onScanDocument,
   onOpenColleaguesModal,
 }: CaseDetailModalProps) {
@@ -74,8 +133,11 @@ export function CaseDetailModal({
   const sorted = [...installments].sort(
     (a, b) => a.dueDate.localeCompare(b.dueDate) || a.number - b.number,
   );
+  const sortedNotes = [...caseNotes].sort((a, b) => b.entryDate.localeCompare(a.entryDate));
+  const sortedAudios = [...caseAudios].sort((a, b) => b.recordedDate.localeCompare(a.recordedDate));
   const received = sorted.filter((i) => i.paid).reduce((s, i) => s + i.amount, 0);
   const pending = sorted.filter((i) => !i.paid).reduce((s, i) => s + i.amount, 0);
+  const missingFields = getCaseMissingFields(legalCase);
   const processLink = safeExternalUrl(legalCase.processUrl);
   const isLocked = legalCase.status === 'Encerrado';
 
@@ -132,14 +194,14 @@ export function CaseDetailModal({
   async function handleConfirmDelete() {
     setDeleting(true);
     try {
-      await onDelete(legalCase, sorted);
+      await onDelete(legalCase, sorted, sortedNotes, sortedAudios);
       onClose();
     } finally {
       setDeleting(false);
     }
   }
 
-  function handlePrintDossier() {
+  function handlePrintFullPdf() {
     document.body.classList.add('printing-dossier');
     const cleanup = () => {
       document.body.classList.remove('printing-dossier');
@@ -150,333 +212,460 @@ export function CaseDetailModal({
     window.setTimeout(cleanup, 1200);
   }
 
+  const officeSubtitle = [
+    preferences?.officeName,
+    preferences?.oabNumber ? `OAB ${preferences.oabNumber}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <div
       className="dossier-modal-overlay fixed inset-0 z-50 flex justify-end bg-slate-900/35"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label={`Detalhes de ${legalCase.clientName}`}
+      aria-label={`${mode === 'financeiro' ? 'Financeiro' : 'Processo'} de ${legalCase.clientName}`}
     >
       <div
-        className="dossier-modal-panel w-full max-w-xl bg-white h-full overflow-y-auto flex flex-col border-l border-slate-200"
+        className="dossier-modal-panel w-full max-w-2xl bg-white h-full overflow-y-auto flex flex-col border-l border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header fixo */}
-        <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-5 py-4 flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="print-only text-[11px] font-semibold text-slate-500 mb-1">
-              JurisControle — Ficha do Processo ({new Date().toLocaleDateString('pt-BR')})
-            </p>
-            <h2 className="font-display text-lg font-bold text-slate-900 truncate">
-              {legalCase.clientName}
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {legalCase.causeType} · {legalCase.courtCode} · {legalCase.status}
-            </p>
+        <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-5 py-4 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="print-only text-[11px] font-semibold text-slate-500 mb-1">
+                {officeSubtitle ? `${officeSubtitle} · ` : ''}
+                Dossiê Completo do Processo — {new Date().toLocaleDateString('pt-BR')}
+              </p>
+              <h2 className="font-display text-lg font-bold text-slate-900 truncate">
+                {legalCase.clientName}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {mode === 'financeiro' ? 'Departamento Financeiro' : 'Departamento de Processos'}
+                {' · '}
+                {legalCase.causeType} · {legalCase.courtCode} · {legalCase.status}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar detalhes"
+              className="no-print w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 shrink-0 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar detalhes"
-            className="no-print w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 shrink-0 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+
+          {/* Seletor rápido de departamento (opcional, discreto) */}
+          <div className="no-print flex items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+              <button
+                type="button"
+                onClick={() => onSwitchMode('processo')}
+                className={`min-h-[32px] px-3 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === 'processo'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Processo
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchMode('financeiro')}
+                className={`min-h-[32px] px-3 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === 'financeiro'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Financeiro
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handlePrintFullPdf}
+              className="btn-soft-3d min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 text-slate-600" />
+              PDF completo
+            </button>
+          </div>
         </div>
 
         <div className="p-5 sm:p-6 space-y-6 flex-1">
-          {/* Ação principal + ações rápidas discretas */}
-          <div className="space-y-2.5 no-print">
-            {processLink && (
-              <a
-                href={processLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-primary-3d w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold"
-              >
-                Acessar processo automaticamente ({legalCase.courtCode})
-                <ExternalLink className="w-4 h-4" />
-              </a>
-            )}
-            <div className="grid grid-cols-2 gap-2.5">
+          {/* Alerta em vermelho para cadastro incompleto */}
+          {missingFields.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  <strong>Cadastro incompleto.</strong> Falta preencher:{' '}
+                  {missingFields.join(', ')}.
+                </p>
+              </div>
+              {!isLocked && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onEdit(legalCase);
+                  }}
+                  className="no-print font-semibold text-red-800 underline hover:text-red-950 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Completar agora
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* ===================== DEPARTAMENTO: PROCESSO ===================== */}
+          <div className={mode === 'processo' ? 'space-y-6' : 'hidden print:block print:space-y-6'}>
+            {/* Ações rápidas do processo */}
+            <div className="space-y-2.5 no-print">
+              {processLink && (
+                <a
+                  href={processLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-primary-3d w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold"
+                >
+                  Acessar processo no tribunal ({legalCase.courtCode})
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => onScanDocument(legalCase.id)}
-                className="btn-soft-3d min-h-[42px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium cursor-pointer"
+                className="btn-soft-3d w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium cursor-pointer"
               >
                 <Camera className="w-4 h-4 text-blue-700" />
-                Digitalizar doc
-              </button>
-              <button
-                type="button"
-                onClick={handlePrintDossier}
-                className="btn-soft-3d min-h-[42px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium cursor-pointer"
-              >
-                <Printer className="w-4 h-4 text-slate-600" />
-                Imprimir PDF
+                Digitalizar documento (Google Drive)
               </button>
             </div>
-          </div>
 
-          {/* Dados cadastrais */}
-          <section className="space-y-3">
-            <h3 className="text-xs font-semibold text-slate-500">Dados do cliente</h3>
-            <dl className="divide-y divide-slate-100 border border-slate-200 rounded-xl text-sm">
-              <div className="px-4 py-3 flex items-center justify-between gap-3">
-                <dt className="text-slate-500">CPF</dt>
-                <dd className="flex items-center gap-2 font-mono text-slate-900 tabular-nums">
-                  {legalCase.clientCpf}
-                  <button
-                    type="button"
-                    onClick={() => void copyText('cpf', legalCase.clientCpf)}
-                    aria-label="Copiar CPF"
-                    className="text-slate-400 hover:text-slate-800 cursor-pointer"
-                  >
-                    {copiedField === 'cpf' ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-700" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
+            {/* Dados do cliente e do processo */}
+            <section className="space-y-3">
+              <h3 className="text-xs font-semibold text-slate-500">
+                Dados do cliente e processo
+              </h3>
+              <dl className="divide-y divide-slate-100 border border-slate-200 rounded-xl text-sm">
+                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                  <dt className="text-slate-500">CPF</dt>
+                  <dd className="flex items-center gap-2 font-mono text-slate-900 tabular-nums">
+                    {legalCase.clientCpf || (
+                      <span className="text-xs font-sans text-red-700">Não informado</span>
                     )}
-                  </button>
-                </dd>
-              </div>
-              {legalCase.clientPhone && (
+                    {legalCase.clientCpf && (
+                      <button
+                        type="button"
+                        onClick={() => void copyText('cpf', legalCase.clientCpf)}
+                        aria-label="Copiar CPF"
+                        className="no-print text-slate-400 hover:text-slate-800 cursor-pointer"
+                      >
+                        {copiedField === 'cpf' ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-700" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
+                  </dd>
+                </div>
                 <div className="px-4 py-3 flex items-center justify-between gap-3">
                   <dt className="text-slate-500">Telefone</dt>
-                  <dd className="font-mono text-slate-900 tabular-nums">{legalCase.clientPhone}</dd>
+                  <dd className="font-mono text-slate-900 tabular-nums">
+                    {legalCase.clientPhone || (
+                      <span className="text-xs font-sans text-red-700">Não informado</span>
+                    )}
+                  </dd>
                 </div>
-              )}
-              <div className="px-4 py-3 space-y-1">
-                <dt className="text-slate-500">Endereço</dt>
-                <dd className="text-slate-900 leading-relaxed">{legalCase.clientAddress}</dd>
-              </div>
-              {legalCase.processNumber && (
+                <div className="px-4 py-3 space-y-1">
+                  <dt className="text-slate-500">Endereço</dt>
+                  <dd className="text-slate-900 leading-relaxed">
+                    {legalCase.clientAddress || (
+                      <span className="text-xs text-red-700">Não informado</span>
+                    )}
+                  </dd>
+                </div>
                 <div className="px-4 py-3 flex items-center justify-between gap-3">
                   <dt className="text-slate-500">Processo (CNJ)</dt>
                   <dd className="flex items-center gap-2 font-mono text-xs text-slate-900 tabular-nums">
-                    {legalCase.processNumber}
-                    <button
-                      type="button"
-                      onClick={() => void copyText('cnj', legalCase.processNumber)}
-                      aria-label="Copiar número do processo"
-                      className="text-slate-400 hover:text-slate-800 cursor-pointer"
-                    >
-                      {copiedField === 'cnj' ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-700" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
+                    {legalCase.processNumber || (
+                      <span className="text-xs font-sans text-red-700">Não informado</span>
+                    )}
+                    {legalCase.processNumber && (
+                      <button
+                        type="button"
+                        onClick={() => void copyText('cnj', legalCase.processNumber)}
+                        aria-label="Copiar número do processo"
+                        className="no-print text-slate-400 hover:text-slate-800 cursor-pointer"
+                      >
+                        {copiedField === 'cnj' ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-700" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
                   </dd>
                 </div>
-              )}
-            </dl>
-          </section>
+                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                  <dt className="text-slate-500">Tipo / Tribunal / Status</dt>
+                  <dd className="text-xs text-slate-900 text-right">
+                    {legalCase.causeType} · {legalCase.courtCode} · {legalCase.status}
+                  </dd>
+                </div>
+              </dl>
+            </section>
 
-          {/* Resumo financeiro */}
-          <section className="space-y-3">
-            <h3 className="text-xs font-semibold text-slate-500">Resumo financeiro</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="border border-slate-200 rounded-xl p-3.5">
-                <p className="text-xs text-slate-500">Honorários</p>
-                <p className="mt-1 font-mono text-base font-semibold text-slate-900 tabular-nums">
-                  {formatCurrency(legalCase.feeTotal)}
-                </p>
+            {/* Bloco de notas e acompanhamento datado */}
+            <CaseNotesPanel
+              generalNotes={legalCase.notes}
+              notesList={sortedNotes}
+              isLocked={isLocked}
+              onSaveGeneralNotes={(notes) => onSaveGeneralNotes(legalCase.id, notes)}
+              onAddNote={(data) => onAddNote(legalCase.id, data)}
+              onUpdateNote={onUpdateNote}
+              onDeleteNote={onDeleteNote}
+            />
+
+            {/* Gravações de áudio rápidas e discretas */}
+            <CaseAudioPanel
+              caseId={legalCase.id}
+              clientName={legalCase.clientName}
+              audios={sortedAudios}
+              isLocked={isLocked}
+              onCreateAudio={(meta) => onCreateAudio(legalCase.id, meta)}
+              onUpdateAudioTitle={onUpdateAudioTitle}
+              onUpdateAudioDrive={onUpdateAudioDrive}
+              onDeleteAudio={onDeleteAudio}
+            />
+
+            {/* Resumo de áudios apenas no PDF final */}
+            {sortedAudios.length > 0 && (
+              <section className="print-only space-y-2">
+                <h3 className="text-xs font-semibold text-slate-500">
+                  Gravações de áudio anexadas ({sortedAudios.length})
+                </h3>
+                <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100 text-xs">
+                  {sortedAudios.map((a) => (
+                    <li key={a.id} className="px-4 py-2 flex items-center justify-between gap-2">
+                      <span className="font-medium text-slate-900">{a.title}</span>
+                      <span className="font-mono text-slate-600 tabular-nums">
+                        {formatDateBr(a.recordedDate)}
+                        {a.durationSec > 0 ? ` · ${formatDuration(a.durationSec)}` : ''}
+                        {a.driveWebViewLink ? ' · Google Drive' : ' · Local'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+
+          {/* ===================== DEPARTAMENTO: FINANCEIRO ===================== */}
+          <div className={mode === 'financeiro' ? 'space-y-6' : 'hidden print:block print:space-y-6'}>
+            <section className="space-y-3">
+              <h3 className="text-xs font-semibold text-slate-500">Resumo financeiro</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="border border-slate-200 rounded-xl p-3.5">
+                  <p className="text-xs text-slate-500">Honorários</p>
+                  <p className="mt-1 font-mono text-base font-semibold text-slate-900 tabular-nums">
+                    {formatCurrency(legalCase.feeTotal)}
+                  </p>
+                </div>
+                <div className="border border-slate-200 rounded-xl p-3.5">
+                  <p className="text-xs text-slate-500">Recebido</p>
+                  <p className="mt-1 font-mono text-base font-semibold text-emerald-700 tabular-nums">
+                    {formatCurrency(received)}
+                  </p>
+                </div>
+                <div className="border border-slate-200 rounded-xl p-3.5">
+                  <p className="text-xs text-slate-500">Em aberto</p>
+                  <p className="mt-1 font-mono text-base font-semibold text-slate-900 tabular-nums">
+                    {formatCurrency(pending)}
+                  </p>
+                </div>
               </div>
-              <div className="border border-slate-200 rounded-xl p-3.5">
-                <p className="text-xs text-slate-500">Recebido</p>
-                <p className="mt-1 font-mono text-base font-semibold text-emerald-700 tabular-nums">
-                  {formatCurrency(received)}
-                </p>
+            </section>
+
+            {/* Sinal e parcelas com edição individual de data e rateio */}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-500">
+                  Sinal e parcelas ({sorted.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={onOpenColleaguesModal}
+                  className="no-print text-xs font-medium text-blue-700 hover:underline cursor-pointer"
+                >
+                  Colegas (rateio)
+                </button>
               </div>
-              <div className="border border-slate-200 rounded-xl p-3.5">
-                <p className="text-xs text-slate-500">Em aberto</p>
-                <p className="mt-1 font-mono text-base font-semibold text-slate-900 tabular-nums">
-                  {formatCurrency(pending)}
+              {sorted.length === 0 ? (
+                <p className="text-sm text-slate-500 border border-slate-200 rounded-xl p-4">
+                  Nenhuma parcela cadastrada para este processo.
                 </p>
-              </div>
-            </div>
-          </section>
+              ) : (
+                <div className="space-y-2.5">
+                  {sorted.map((inst) => {
+                    const level = classifyAlert(inst, alertDaysAhead);
+                    const meta = getAlertMeta(level, inst.dueDate);
+                    const hasSplit = Boolean(inst.isSplit && inst.splits && inst.splits.length > 0);
+                    const breakdown = getSplitBreakdown(inst.amount, hasSplit ? inst.splits : []);
+                    const isEditingThis = editingInstId === inst.id;
 
-          {/* Sinal e parcelas com edição individual de data e rateio */}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold text-slate-500">
-                Sinal e parcelas ({sorted.length})
-              </h3>
-              <button
-                type="button"
-                onClick={onOpenColleaguesModal}
-                className="no-print text-xs font-medium text-blue-700 hover:underline cursor-pointer"
-              >
-                Colegas (rateio)
-              </button>
-            </div>
-            {sorted.length === 0 ? (
-              <p className="text-sm text-slate-500 border border-slate-200 rounded-xl p-4">
-                Nenhuma parcela cadastrada para este processo.
-              </p>
-            ) : (
-              <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
-                {sorted.map((inst) => {
-                  const level = classifyAlert(inst, alertDaysAhead);
-                  const meta = getAlertMeta(level, inst.dueDate);
-                  const hasSplit = Boolean(inst.isSplit && inst.splits && inst.splits.length > 0);
-                  const breakdown = getSplitBreakdown(inst.amount, hasSplit ? inst.splits : []);
-                  const isEditingThis = editingInstId === inst.id;
-
-                  return (
-                    <div key={inst.id} className="px-4 py-3.5 space-y-2.5">
-                      {isEditingThis ? (
-                        <div className="space-y-3 bg-slate-50/70 border border-slate-200 rounded-xl p-3.5">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-slate-900">
-                              Editar {editLabel}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setEditingInstId(null)}
-                              className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
-                            >
-                              Cancelar
-                            </button>
-                          </div>
-
-                          {editError && (
-                            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
-                              {editError}
-                            </p>
-                          )}
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            <div>
-                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                Nova data de vencimento
-                              </label>
-                              <input
-                                type="date"
-                                value={editDueDate}
-                                onChange={(e) => setEditDueDate(e.target.value)}
-                                className="w-full min-h-[38px] px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                                Valor (R$)
-                              </label>
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                value={formatCurrency(editAmount)}
-                                onChange={(e) => setEditAmount(parseCurrencyInput(e.target.value))}
-                                className="w-full min-h-[38px] px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
-                              />
-                            </div>
-                          </div>
-
-                          <SplitEditor
-                            amount={editAmount}
-                            isSplit={editIsSplit}
-                            splits={editSplits}
-                            colleagues={colleagues}
-                            onChange={(nextSplit, nextList) => {
-                              setEditIsSplit(nextSplit);
-                              setEditSplits(nextList);
-                            }}
-                            onOpenColleaguesModal={onOpenColleaguesModal}
-                            checkboxLabel="Ratear esta parcela entre colegas"
-                          />
-
-                          <div className="flex justify-end gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => setEditingInstId(null)}
-                              className="btn-soft-3d min-h-[36px] px-3 py-1.5 text-xs font-medium cursor-pointer"
-                            >
-                              Cancelar
-                            </button>
-                            <button
-                              type="button"
-                              disabled={savingInst}
-                              onClick={() => void handleSaveInstallment(inst.id)}
-                              className="btn-primary-3d min-h-[36px] px-4 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
-                            >
-                              {savingInst ? 'Salvando...' : 'Salvar parcela'}
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium text-slate-900">{inst.label}</p>
-                              <p className="text-xs text-slate-500 mt-0.5">
-                                <span className="font-mono tabular-nums">{formatDateBr(inst.dueDate)}</span>
-                                <span className="mx-1.5">·</span>
-                                <span className={`font-medium ${meta.textClass}`}>{meta.label}</span>
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                                {formatCurrency(inst.amount)}
+                    return (
+                      <div
+                        key={inst.id}
+                        className="border border-slate-200 rounded-xl px-4 py-3.5 space-y-2.5 bg-white"
+                      >
+                        {isEditingThis ? (
+                          <div className="space-y-3 bg-slate-50/70 border border-slate-200 rounded-xl p-3.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold text-slate-900">
+                                Editar {editLabel}
                               </span>
                               <button
                                 type="button"
-                                onClick={() => startEditInstallment(inst)}
-                                aria-label={`Editar data ou rateio de ${inst.label}`}
-                                className="no-print min-h-[34px] px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                                onClick={() => setEditingInstId(null)}
+                                className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
                               >
-                                Editar
+                                Cancelar
+                              </button>
+                            </div>
+
+                            {editError && (
+                              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                                {editError}
+                              </p>
+                            )}
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <div>
+                                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                  Nova data de vencimento
+                                </label>
+                                <input
+                                  type="date"
+                                  value={editDueDate}
+                                  onChange={(e) => setEditDueDate(e.target.value)}
+                                  className="w-full min-h-[38px] px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                  Valor (R$)
+                                </label>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={formatCurrency(editAmount)}
+                                  onChange={(e) => setEditAmount(parseCurrencyInput(e.target.value))}
+                                  className="w-full min-h-[38px] px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                                />
+                              </div>
+                            </div>
+
+                            <SplitEditor
+                              amount={editAmount}
+                              isSplit={editIsSplit}
+                              splits={editSplits}
+                              colleagues={colleagues}
+                              onChange={(nextSplit, nextList) => {
+                                setEditIsSplit(nextSplit);
+                                setEditSplits(nextList);
+                              }}
+                              onOpenColleaguesModal={onOpenColleaguesModal}
+                              checkboxLabel="Ratear esta parcela entre colegas"
+                            />
+
+                            <div className="flex justify-end gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => setEditingInstId(null)}
+                                className="btn-soft-3d min-h-[36px] px-3 py-1.5 text-xs font-medium cursor-pointer"
+                              >
+                                Cancelar
                               </button>
                               <button
                                 type="button"
-                                onClick={() => onTogglePaid(inst, !inst.paid)}
-                                className={`no-print min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                                  inst.paid
-                                    ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                    : 'bg-emerald-700 text-white hover:bg-emerald-800'
-                                }`}
+                                disabled={savingInst}
+                                onClick={() => void handleSaveInstallment(inst.id)}
+                                className="btn-primary-3d min-h-[36px] px-4 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
                               >
-                                {inst.paid ? 'Reabrir' : 'Pagar'}
+                                {savingInst ? 'Salvando...' : 'Salvar parcela'}
                               </button>
                             </div>
                           </div>
-
-                          {hasSplit && (
-                            <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2 space-y-0.5">
-                              <p className="font-medium text-slate-800">
-                                Rateio · Sua parte: {breakdown.lawyerPct}% ({formatCurrency(breakdown.lawyerAmount)})
-                              </p>
-                              <p className="font-mono tabular-nums">
-                                {(inst.splits ?? [])
-                                  .map(
-                                    (s) =>
-                                      `${s.name}${s.oabNumber ? ` (${s.oabNumber})` : ''}: ${s.percentage}% (${formatCurrency(
-                                        (inst.amount * s.percentage) / 100,
-                                      )})`,
-                                  )
-                                  .join(' · ')}
-                              </p>
+                        ) : (
+                          <>
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-slate-900">{inst.label}</p>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                  <span className="font-mono tabular-nums">{formatDateBr(inst.dueDate)}</span>
+                                  <span className="mx-1.5">·</span>
+                                  <span className={`font-medium ${meta.textClass}`}>{meta.label}</span>
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                                  {formatCurrency(inst.amount)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => startEditInstallment(inst)}
+                                  aria-label={`Editar data ou rateio de ${inst.label}`}
+                                  className="no-print min-h-[34px] px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                                >
+                                  Editar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onTogglePaid(inst, !inst.paid)}
+                                  className={`no-print min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                    inst.paid
+                                      ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                      : 'bg-emerald-700 text-white hover:bg-emerald-800'
+                                  }`}
+                                >
+                                  {inst.paid ? 'Reabrir' : 'Pagar'}
+                                </button>
+                              </div>
                             </div>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
 
-          {legalCase.notes && (
-            <section className="space-y-2">
-              <h3 className="text-xs font-semibold text-slate-500">Observações</h3>
-              <p className="text-sm text-slate-700 leading-relaxed border border-slate-200 rounded-xl p-4 whitespace-pre-wrap">
-                {legalCase.notes}
-              </p>
+                            {hasSplit && (
+                              <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2 space-y-0.5">
+                                <p className="font-medium text-slate-800">
+                                  Rateio · Sua parte: {breakdown.lawyerPct}% ({formatCurrency(breakdown.lawyerAmount)})
+                                </p>
+                                <p className="font-mono tabular-nums">
+                                  {(inst.splits ?? [])
+                                    .map(
+                                      (s) =>
+                                        `${s.name}${s.oabNumber ? ` (OAB ${s.oabNumber})` : ''}: ${s.percentage}% (${formatCurrency(
+                                          (inst.amount * s.percentage) / 100,
+                                        )})`,
+                                    )
+                                    .join(' · ')}
+                                </p>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
-          )}
+          </div>
         </div>
 
         {/* Rodapé de ações */}
@@ -484,13 +673,13 @@ export function CaseDetailModal({
           {confirmDelete ? (
             <div className="w-full flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-red-700">
-                Excluir processo e {sorted.length} parcelas?
+                Excluir processo, {sorted.length} parcelas, notas e áudios?
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+                  className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -498,7 +687,7 @@ export function CaseDetailModal({
                   type="button"
                   disabled={deleting}
                   onClick={() => void handleConfirmDelete()}
-                  className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg cursor-pointer disabled:opacity-60"
+                  className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg cursor-pointer disabled:opacity-60"
                 >
                   {deleting ? 'Excluindo...' : 'Confirmar exclusão'}
                 </button>
@@ -509,26 +698,24 @@ export function CaseDetailModal({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
                 Excluir
               </button>
 
-              {isLocked ? (
-                <span className="text-xs text-slate-500">
-                  Processo encerrado (edição bloqueada)
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onEdit(legalCase)}
-                  className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Edit3 className="w-4 h-4" />
-                  Editar dados
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={isLocked}
+                onClick={() => {
+                  onClose();
+                  onEdit(legalCase);
+                }}
+                className="btn-primary-3d min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Edit3 className="w-4 h-4" />
+                {isLocked ? 'Processo encerrado' : 'Editar cadastro'}
+              </button>
             </>
           )}
         </div>

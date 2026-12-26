@@ -29,21 +29,32 @@ import {
 } from './lib/firebase';
 import { classifyAlert } from './lib/legalUtils';
 import {
+  createCaseAudioMeta,
+  createCaseNote,
   createCaseWithInstallments,
   createColleague,
   deleteAllLegalData,
+  deleteCaseAudioMeta,
+  deleteCaseNote,
   deleteCaseWithInstallments,
   deleteColleague,
   fetchAllLegalData,
   saveUserPreferences,
   toggleInstallmentPaid,
+  updateCaseAudioDriveLink,
+  updateCaseAudioTitle,
   updateCaseDetails,
+  updateCaseNote,
+  updateCaseNotesText,
   updateColleague,
   updateInstallmentFields,
 } from './services/legalStore';
 import type {
   AppView,
+  CaseAudio,
+  CaseDetailMode,
   CaseFormDraft,
+  CaseNote,
   Colleague,
   CustomInstallmentDraft,
   Installment,
@@ -69,6 +80,8 @@ export default function App() {
   const [cases, setCases] = useState<LegalCase[]>([]);
   const [installments, setInstallments] = useState<Installment[]>([]);
   const [colleagues, setColleagues] = useState<Colleague[]>([]);
+  const [caseNotes, setCaseNotes] = useState<CaseNote[]>([]);
+  const [caseAudios, setCaseAudios] = useState<CaseAudio[]>([]);
   const [preferences, setPreferences] = useState<UserPreference | null>(null);
 
   const [loadingData, setLoadingData] = useState(false);
@@ -77,6 +90,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
+  const [selectedCaseMode, setSelectedCaseMode] = useState<CaseDetailMode>('processo');
   const [editingCase, setEditingCase] = useState<LegalCase | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerCaseId, setScannerCaseId] = useState<string | null>(null);
@@ -142,6 +156,8 @@ export default function App() {
       setCases(result.cases);
       setInstallments(result.installments);
       setColleagues(result.colleagues);
+      setCaseNotes(result.caseNotes);
+      setCaseAudios(result.caseAudios);
       setPreferences(result.preferences);
     } catch (err) {
       console.error(err);
@@ -157,8 +173,11 @@ export default function App() {
       setCases([]);
       setInstallments([]);
       setColleagues([]);
+      setCaseNotes([]);
+      setCaseAudios([]);
       setPreferences(null);
       setSelectedCaseId(null);
+      setSelectedCaseMode('processo');
       setEditingCase(null);
       return;
     }
@@ -182,6 +201,16 @@ export default function App() {
   const selectedInstallments = useMemo(
     () => (selectedCase ? installments.filter((i) => i.caseId === selectedCase.id) : []),
     [installments, selectedCase],
+  );
+
+  const selectedNotes = useMemo(
+    () => (selectedCase ? caseNotes.filter((n) => n.caseId === selectedCase.id) : []),
+    [caseNotes, selectedCase],
+  );
+
+  const selectedAudios = useMemo(
+    () => (selectedCase ? caseAudios.filter((a) => a.caseId === selectedCase.id) : []),
+    [caseAudios, selectedCase],
   );
 
   const editingInstallments = useMemo(
@@ -280,10 +309,149 @@ export default function App() {
     }
   }
 
-  async function handleDeleteCase(legalCase: LegalCase, relatedInstallments: Installment[]) {
+  async function handleSaveGeneralNotes(caseId: string, notes: string) {
     if (!user) return;
     try {
-      await deleteCaseWithInstallments(legalCase.id, relatedInstallments);
+      await updateCaseNotesText(caseId, notes);
+      setCases((prev) => prev.map((c) => (c.id === caseId ? { ...c, notes } : c)));
+      showToast('Anotações gerais salvas.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível salvar as anotações gerais.');
+      throw err;
+    }
+  }
+
+  async function handleAddNote(caseId: string, data: { entryDate: string; text: string }) {
+    if (!user) return;
+    try {
+      const created = await createCaseNote(user.uid, caseId, data);
+      setCaseNotes((prev) =>
+        [created, ...prev].sort((a, b) => b.entryDate.localeCompare(a.entryDate)),
+      );
+      showToast('Acompanhamento registrado.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível registrar o acompanhamento.');
+      throw err;
+    }
+  }
+
+  async function handleUpdateNote(noteId: string, data: { entryDate: string; text: string }) {
+    if (!user) return;
+    try {
+      await updateCaseNote(noteId, data);
+      setCaseNotes((prev) =>
+        prev
+          .map((n) => (n.id === noteId ? { ...n, entryDate: data.entryDate, text: data.text } : n))
+          .sort((a, b) => b.entryDate.localeCompare(a.entryDate)),
+      );
+      showToast('Anotação atualizada.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível atualizar a anotação.');
+      throw err;
+    }
+  }
+
+  async function handleDeleteNote(noteId: string) {
+    if (!user) return;
+    try {
+      await deleteCaseNote(noteId);
+      setCaseNotes((prev) => prev.filter((n) => n.id !== noteId));
+      showToast('Anotação removida.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível remover a anotação.');
+      throw err;
+    }
+  }
+
+  async function handleCreateAudio(
+    caseId: string,
+    meta: {
+      id: string;
+      title: string;
+      recordedDate: string;
+      durationSec: number;
+      mimeType: string;
+      sizeBytes: number;
+    },
+  ): Promise<CaseAudio> {
+    if (!user) throw new Error('Sessão expirada');
+    try {
+      const created = await createCaseAudioMeta(user.uid, caseId, meta);
+      setCaseAudios((prev) =>
+        [created, ...prev].sort((a, b) => b.recordedDate.localeCompare(a.recordedDate)),
+      );
+      showToast('Áudio salvo neste processo.');
+      return created;
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível salvar os dados do áudio.');
+      throw err;
+    }
+  }
+
+  async function handleUpdateAudioTitle(audioId: string, title: string) {
+    if (!user) return;
+    try {
+      await updateCaseAudioTitle(audioId, title);
+      setCaseAudios((prev) => prev.map((a) => (a.id === audioId ? { ...a, title } : a)));
+      showToast('Título do áudio atualizado.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível renomear o áudio.');
+      throw err;
+    }
+  }
+
+  async function handleUpdateAudioDrive(
+    audioId: string,
+    driveFileId: string,
+    driveWebViewLink: string,
+  ) {
+    if (!user) return;
+    try {
+      await updateCaseAudioDriveLink(audioId, driveFileId, driveWebViewLink);
+      setCaseAudios((prev) =>
+        prev.map((a) => (a.id === audioId ? { ...a, driveFileId, driveWebViewLink } : a)),
+      );
+      showToast('Áudio enviado ao Google Drive.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível vincular o áudio ao Google Drive.');
+      throw err;
+    }
+  }
+
+  async function handleDeleteAudio(audioId: string) {
+    if (!user) return;
+    try {
+      await deleteCaseAudioMeta(audioId);
+      setCaseAudios((prev) => prev.filter((a) => a.id !== audioId));
+      showToast('Áudio removido.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível remover o áudio.');
+      throw err;
+    }
+  }
+
+  async function handleDeleteCase(
+    legalCase: LegalCase,
+    relatedInstallments: Installment[],
+    relatedNotes: CaseNote[],
+    relatedAudios: CaseAudio[],
+  ) {
+    if (!user) return;
+    try {
+      await deleteCaseWithInstallments(
+        legalCase.id,
+        relatedInstallments,
+        relatedNotes,
+        relatedAudios,
+      );
       setSelectedCaseId(null);
       await loadData(user.uid);
       showToast('Processo excluído.');
@@ -297,7 +465,7 @@ export default function App() {
     if (!user) return;
     setDataError(null);
     try {
-      await deleteAllLegalData(cases, installments);
+      await deleteAllLegalData(cases, installments, caseNotes, caseAudios);
       setSelectedCaseId(null);
       setEditingCase(null);
       await loadData(user.uid);
@@ -332,6 +500,11 @@ export default function App() {
   function openNewCaseForm() {
     setEditingCase(null);
     setView('novo');
+  }
+
+  function openCaseDetail(legalCase: LegalCase, mode: CaseDetailMode) {
+    setSelectedCaseMode(mode);
+    setSelectedCaseId(legalCase.id);
   }
 
   function openEditCaseForm(legalCase: LegalCase) {
@@ -573,7 +746,8 @@ export default function App() {
                   cases={cases}
                   installments={installments}
                   alertDaysAhead={alertDaysAhead}
-                  onSelectCase={(c) => setSelectedCaseId(c.id)}
+                  onSelectCase={(c) => openCaseDetail(c, 'processo')}
+                  onEditCase={openEditCaseForm}
                   onNewCase={openNewCaseForm}
                   onOpenScanner={() => openScanner(null)}
                 />
@@ -584,7 +758,7 @@ export default function App() {
                   cases={cases}
                   installments={installments}
                   alertDaysAhead={alertDaysAhead}
-                  onSelectCase={(c) => setSelectedCaseId(c.id)}
+                  onSelectCase={(c) => openCaseDetail(c, 'financeiro')}
                   onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
                 />
               )}
@@ -595,7 +769,7 @@ export default function App() {
                   installments={installments}
                   alertDaysAhead={alertDaysAhead}
                   onNavigate={setView}
-                  onSelectCase={(c) => setSelectedCaseId(c.id)}
+                  onSelectCase={(c) => openCaseDetail(c, 'financeiro')}
                   onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
                 />
               )}
@@ -668,15 +842,28 @@ export default function App() {
       {/* Modal/Drawer de detalhes do caso */}
       {selectedCase && (
         <CaseDetailModal
+          mode={selectedCaseMode}
           legalCase={selectedCase}
+          preferences={preferences}
           installments={selectedInstallments}
           colleagues={colleagues}
+          caseNotes={selectedNotes}
+          caseAudios={selectedAudios}
           alertDaysAhead={alertDaysAhead}
           onClose={() => setSelectedCaseId(null)}
+          onSwitchMode={setSelectedCaseMode}
           onEdit={openEditCaseForm}
           onDelete={handleDeleteCase}
           onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
           onUpdateInstallment={handleUpdateInstallment}
+          onSaveGeneralNotes={handleSaveGeneralNotes}
+          onAddNote={handleAddNote}
+          onUpdateNote={handleUpdateNote}
+          onDeleteNote={handleDeleteNote}
+          onCreateAudio={handleCreateAudio}
+          onUpdateAudioTitle={handleUpdateAudioTitle}
+          onUpdateAudioDrive={handleUpdateAudioDrive}
+          onDeleteAudio={handleDeleteAudio}
           onScanDocument={(caseId) => {
             setSelectedCaseId(null);
             openScanner(caseId);

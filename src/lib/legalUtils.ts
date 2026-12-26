@@ -501,3 +501,41 @@ export function exportCasesToCsv(cases: LegalCase[], installments: Installment[]
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+export function getCaseMissingFields(
+  legalCase: Pick<
+    LegalCase,
+    'clientCpf' | 'clientPhone' | 'clientAddress' | 'processNumber' | 'feeTotal'
+  >,
+): string[] {
+  const missing: string[] = [];
+  const cpf = (legalCase.clientCpf || '').trim();
+  if (!cpf || !isValidCpf(cpf)) {
+    missing.push('CPF');
+  }
+  if (!(legalCase.clientPhone || '').trim()) {
+    missing.push('Telefone');
+  }
+  if ((legalCase.clientAddress || '').trim().length < 5) {
+    missing.push('Endereço');
+  }
+  if (!(legalCase.processNumber || '').trim()) {
+    missing.push('Nº CNJ');
+  }
+  if (!Number.isFinite(legalCase.feeTotal) || legalCase.feeTotal <= 0) {
+    missing.push('Honorários');
+  }
+  return missing;
+}
+
+export function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+

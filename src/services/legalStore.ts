@@ -20,7 +20,9 @@ import {
 } from '../lib/legalUtils';
 import {
   SCHEMA_LIMITS,
+  type CaseAudio,
   type CaseFormDraft,
+  type CaseNote,
   type Colleague,
   type CustomInstallmentDraft,
   type Installment,
@@ -28,6 +30,7 @@ import {
   type LegalCase,
   type UserPreference,
 } from '../types/legal';
+import { deleteAudioBlobs } from './audioStore';
 
 function makeSafeId(prefix: string): string {
   const rand =
@@ -78,16 +81,22 @@ export async function fetchAllLegalData(uid: string): Promise<{
   cases: LegalCase[];
   installments: Installment[];
   colleagues: Colleague[];
+  caseNotes: CaseNote[];
+  caseAudios: CaseAudio[];
   preferences: UserPreference | null;
 }> {
   const casesPath = 'cases';
   const instPath = 'installments';
   const colleaguesPath = 'colleagues';
+  const notesPath = 'caseNotes';
+  const audiosPath = 'caseAudios';
   const userPath = `users/${uid}`;
 
   let cases: LegalCase[] = [];
   let installments: Installment[] = [];
   let colleagues: Colleague[] = [];
+  let caseNotes: CaseNote[] = [];
+  let caseAudios: CaseAudio[] = [];
   let preferences: UserPreference | null = null;
 
   try {
@@ -121,6 +130,26 @@ export async function fetchAllLegalData(uid: string): Promise<{
   }
 
   try {
+    const notesQ = query(collection(db, notesPath), where('ownerId', '==', uid), limit(500));
+    const snap = await getDocs(notesQ);
+    caseNotes = snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<CaseNote, 'id'>) }))
+      .sort((a, b) => b.entryDate.localeCompare(a.entryDate));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, notesPath);
+  }
+
+  try {
+    const audiosQ = query(collection(db, audiosPath), where('ownerId', '==', uid), limit(300));
+    const snap = await getDocs(audiosQ);
+    caseAudios = snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<CaseAudio, 'id'>) }))
+      .sort((a, b) => b.recordedDate.localeCompare(a.recordedDate));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, audiosPath);
+  }
+
+  try {
     const prefSnap = await getDoc(doc(db, 'users', uid));
     if (prefSnap.exists()) {
       preferences = prefSnap.data() as UserPreference;
@@ -129,7 +158,7 @@ export async function fetchAllLegalData(uid: string): Promise<{
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 
-  return { cases, installments, colleagues, preferences };
+  return { cases, installments, colleagues, caseNotes, caseAudios, preferences };
 }
 
 export async function createColleague(
@@ -416,17 +445,175 @@ export async function updateInstallmentFields(
   }
 }
 
+export async function updateCaseNotesText(caseId: string, notes: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'cases', caseId), {
+      notes: sanitizeString(notes, SCHEMA_LIMITS.MAX_NOTES),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cases/${caseId}`);
+  }
+}
+
+export async function createCaseNote(
+  uid: string,
+  caseId: string,
+  data: { entryDate: string; text: string },
+): Promise<CaseNote> {
+  const id = makeSafeId('note');
+  const cleanDate = SCHEMA_LIMITS.DATE_PATTERN.test(data.entryDate) ? data.entryDate : getTodayIso();
+  const cleanText = sanitizeString(data.text, SCHEMA_LIMITS.MAX_NOTES);
+  try {
+    await setDoc(doc(db, 'caseNotes', id), {
+      ownerId: uid,
+      caseId,
+      entryDate: cleanDate,
+      text: cleanText,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { id, ownerId: uid, caseId, entryDate: cleanDate, text: cleanText };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `caseNotes/${id}`);
+  }
+}
+
+export async function updateCaseNote(
+  noteId: string,
+  data: { entryDate: string; text: string },
+): Promise<void> {
+  const cleanDate = SCHEMA_LIMITS.DATE_PATTERN.test(data.entryDate) ? data.entryDate : getTodayIso();
+  try {
+    await updateDoc(doc(db, 'caseNotes', noteId), {
+      entryDate: cleanDate,
+      text: sanitizeString(data.text, SCHEMA_LIMITS.MAX_NOTES),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `caseNotes/${noteId}`);
+  }
+}
+
+export async function deleteCaseNote(noteId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'caseNotes', noteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `caseNotes/${noteId}`);
+  }
+}
+
+export async function createCaseAudioMeta(
+  uid: string,
+  caseId: string,
+  meta: {
+    id?: string;
+    title: string;
+    recordedDate: string;
+    durationSec: number;
+    mimeType: string;
+    sizeBytes: number;
+    driveFileId?: string;
+    driveWebViewLink?: string;
+  },
+): Promise<CaseAudio> {
+  const id = meta.id && SCHEMA_LIMITS.ID_PATTERN.test(meta.id) ? meta.id : makeSafeId('aud');
+  const cleanTitle = sanitizeString(meta.title || 'Gravação de áudio', SCHEMA_LIMITS.MAX_AUDIO_TITLE);
+  const cleanDate = SCHEMA_LIMITS.DATE_PATTERN.test(meta.recordedDate)
+    ? meta.recordedDate
+    : getTodayIso();
+  const durationSec = Math.max(0, Math.min(SCHEMA_LIMITS.MAX_AUDIO_DURATION_SEC, Math.round(meta.durationSec)));
+  const mimeType = sanitizeString(meta.mimeType || 'audio/webm', 80);
+  const sizeBytes = Math.max(0, Math.min(200000000, Math.round(meta.sizeBytes)));
+  const driveFileId = sanitizeString(meta.driveFileId || '', 128);
+  const driveWebViewLink = sanitizeUrl(meta.driveWebViewLink || '');
+
+  try {
+    await setDoc(doc(db, 'caseAudios', id), {
+      ownerId: uid,
+      caseId,
+      title: cleanTitle,
+      recordedDate: cleanDate,
+      durationSec,
+      mimeType,
+      sizeBytes,
+      driveFileId,
+      driveWebViewLink,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id,
+      ownerId: uid,
+      caseId,
+      title: cleanTitle,
+      recordedDate: cleanDate,
+      durationSec,
+      mimeType,
+      sizeBytes,
+      driveFileId,
+      driveWebViewLink,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `caseAudios/${id}`);
+  }
+}
+
+export async function updateCaseAudioTitle(audioId: string, title: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'caseAudios', audioId), {
+      title: sanitizeString(title, SCHEMA_LIMITS.MAX_AUDIO_TITLE),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `caseAudios/${audioId}`);
+  }
+}
+
+export async function updateCaseAudioDriveLink(
+  audioId: string,
+  driveFileId: string,
+  driveWebViewLink: string,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'caseAudios', audioId), {
+      driveFileId: sanitizeString(driveFileId, 128),
+      driveWebViewLink: sanitizeUrl(driveWebViewLink),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `caseAudios/${audioId}`);
+  }
+}
+
+export async function deleteCaseAudioMeta(audioId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'caseAudios', audioId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `caseAudios/${audioId}`);
+  }
+}
+
 export async function deleteCaseWithInstallments(
   caseId: string,
   installments: Installment[],
+  notes: CaseNote[] = [],
+  audios: CaseAudio[] = [],
 ): Promise<void> {
   const batch = writeBatch(db);
   for (const inst of installments) {
     batch.delete(doc(db, 'installments', inst.id));
   }
+  for (const note of notes) {
+    batch.delete(doc(db, 'caseNotes', note.id));
+  }
+  for (const audio of audios) {
+    batch.delete(doc(db, 'caseAudios', audio.id));
+  }
   batch.delete(doc(db, 'cases', caseId));
   try {
     await batch.commit();
+    await deleteAudioBlobs(audios.map((a) => a.id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `cases/${caseId}`);
   }
@@ -467,13 +654,16 @@ export async function saveUserPreferences(
   }
 }
 
-// Deletes all cases and installments belonging to the currently signed-in user in safe batched chunks
 export async function deleteAllLegalData(
   cases: LegalCase[],
   installments: Installment[],
+  notes: CaseNote[] = [],
+  audios: CaseAudio[] = [],
 ): Promise<void> {
   const refs = [
     ...installments.map((inst) => doc(db, 'installments', inst.id)),
+    ...notes.map((n) => doc(db, 'caseNotes', n.id)),
+    ...audios.map((a) => doc(db, 'caseAudios', a.id)),
     ...cases.map((legalCase) => doc(db, 'cases', legalCase.id)),
   ];
 
@@ -486,6 +676,7 @@ export async function deleteAllLegalData(
       }
       await batch.commit();
     }
+    await deleteAudioBlobs(audios.map((a) => a.id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, 'cases');
   }
