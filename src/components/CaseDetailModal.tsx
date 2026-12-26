@@ -6,10 +6,16 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  Eye,
+  FileCheck2,
+  Mic,
+  Paperclip,
   Printer,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
+import { getChecklistProgress } from '../lib/docChecklist';
 import {
   buildWhatsAppUrl,
   classifyAlert,
@@ -29,15 +35,22 @@ import type {
   CaseDetailMode,
   CaseDocument,
   CaseNote,
+  ClientDocChecklistItem,
   Colleague,
   Installment,
   InstallmentSplit,
   LegalCase,
   UserPreference,
 } from '../types/legal';
-import { CaseAudioPanel } from './CaseAudioPanel';
+import {
+  CaseAudioPanel,
+  type AudioRecordingState,
+  type CaseAudioPanelHandle,
+} from './CaseAudioPanel';
 import { CaseDocumentsPanel } from './CaseDocumentsPanel';
 import { CaseNotesPanel } from './CaseNotesPanel';
+import { ClientDocChecklistPanel } from './ClientDocChecklistPanel';
+import { DocumentPreviewModal } from './DocumentPreviewModal';
 import { SplitEditor } from './SplitEditor';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -96,11 +109,12 @@ interface CaseDetailModalProps {
   ) => Promise<void>;
   onDeleteAudio: (audioId: string) => Promise<void>;
   onAudioActiveChange?: (active: boolean) => void;
-  autoFocusAudios?: boolean;
+  autoFocusSection?: 'audios' | 'docs' | null;
   onScanDocument: (caseId: string) => void;
   onUploadDocToDrive: (doc: CaseDocument) => Promise<void>;
   onUnassignDocument: (doc: CaseDocument) => Promise<void>;
   onDeleteDocument: (doc: CaseDocument) => Promise<void>;
+  onSaveDocChecklist: (caseId: string, next: ClientDocChecklistItem[]) => Promise<void>;
   onOpenLibrary: () => void;
   onOpenColleaguesModal: () => void;
 }
@@ -131,24 +145,39 @@ export function CaseDetailModal({
   onUpdateAudioDrive,
   onDeleteAudio,
   onAudioActiveChange,
-  autoFocusAudios = false,
+  autoFocusSection = null,
   onScanDocument,
   onUploadDocToDrive,
   onUnassignDocument,
   onDeleteDocument,
+  onSaveDocChecklist,
   onOpenLibrary,
   onOpenColleaguesModal,
 }: CaseDetailModalProps) {
   const audiosSectionRef = useRef<HTMLDivElement | null>(null);
+  const docsSectionRef = useRef<HTMLDivElement | null>(null);
+  const audioPanelRef = useRef<CaseAudioPanelHandle | null>(null);
+  const [showChecklist, setShowChecklist] = useState(false);
+  const [quickPreviewDoc, setQuickPreviewDoc] = useState<CaseDocument | null>(null);
+  const [recState, setRecState] = useState<AudioRecordingState>({
+    recording: false,
+    elapsedSec: 0,
+    saving: false,
+    autoTranscribe: true,
+  });
 
   useEffect(() => {
-    if (autoFocusAudios && mode === 'processo') {
+    if (autoFocusSection && mode === 'processo') {
       const id = window.setTimeout(() => {
-        audiosSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (autoFocusSection === 'audios') {
+          audiosSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (autoFocusSection === 'docs') {
+          docsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
       }, 120);
       return () => window.clearTimeout(id);
     }
-  }, [autoFocusAudios, mode]);
+  }, [autoFocusSection, mode]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -171,6 +200,7 @@ export function CaseDetailModal({
   const received = sorted.filter((i) => i.paid).reduce((s, i) => s + i.amount, 0);
   const pending = sorted.filter((i) => !i.paid).reduce((s, i) => s + i.amount, 0);
   const missingFields = getCaseMissingFields(legalCase);
+  const checklistProgress = getChecklistProgress(legalCase.docChecklist);
   const phones = getCasePhones(legalCase);
   const whatsappPhone = getWhatsappPhone(legalCase);
   const whatsappUrl = buildWhatsAppUrl(
@@ -376,6 +406,52 @@ export function CaseDetailModal({
                   <ExternalLink className="w-4 h-4" />
                 </a>
               )}
+
+              {/* Botão de gravar áudio posicionado logo abaixo da caixa azul */}
+              {!isLocked && (
+                recState.recording ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-red-50 border border-red-200">
+                    <div className="flex items-center gap-2 text-xs text-red-900">
+                      <Mic className="w-4 h-4 text-red-700 shrink-0" />
+                      <span className="font-semibold">Gravando</span>
+                      <span className="font-mono font-bold tabular-nums">
+                        {formatDuration(recState.elapsedSec)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => audioPanelRef.current?.stopRecording(true)}
+                        className="min-h-[34px] px-2.5 py-1 text-xs font-medium text-slate-700 hover:text-slate-900 rounded-lg cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audioPanelRef.current?.stopRecording(false);
+                          audiosSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }}
+                        className="btn-primary-3d min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Square className="w-3 h-3 fill-current" />
+                        {recState.autoTranscribe ? 'Parar e transcrever' : 'Parar e salvar'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={recState.saving}
+                    onClick={() => audioPanelRef.current?.startRecording()}
+                    className="btn-soft-3d w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold text-slate-900 cursor-pointer disabled:opacity-60"
+                  >
+                    <Mic className="w-4 h-4 text-red-700 shrink-0" />
+                    {recState.saving ? 'Salvando gravação...' : 'Gravar áudio'}
+                  </button>
+                )
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {whatsappUrl && (
                   <a
@@ -508,7 +584,85 @@ export function CaseDetailModal({
                     {legalCase.causeType} · {legalCase.courtCode} · {legalCase.status}
                   </dd>
                 </div>
+
+                {/* Resumo imediato de quantos arquivos já existem e quais são */}
+                <div className="px-4 py-3 space-y-2 bg-slate-50/50">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <dt className="flex items-center gap-1.5 text-slate-700 font-medium text-xs">
+                      <Paperclip className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                      Arquivos deste cliente ({caseDocuments.length})
+                    </dt>
+                    <button
+                      type="button"
+                      onClick={() => setShowChecklist((v) => !v)}
+                      className={`no-print inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer ${
+                        checklistProgress.missingRequiredCount > 0
+                          ? 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                      }`}
+                    >
+                      <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="tabular-nums">
+                        Checklist ({checklistProgress.receivedCount}/{checklistProgress.totalCount})
+                      </span>
+                    </button>
+                  </div>
+                  <dd className="space-y-1.5">
+                    {caseDocuments.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        Nenhum arquivo vinculado ainda.{' '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenLibrary();
+                          }}
+                          className="no-print font-semibold text-blue-700 underline cursor-pointer"
+                        >
+                          Enviar na Biblioteca
+                        </button>
+                      </p>
+                    ) : (
+                      <ul className="space-y-1">
+                        {caseDocuments.map((d) => (
+                          <li
+                            key={d.id}
+                            className="flex items-center justify-between gap-2 text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-1.5"
+                          >
+                            <span className="min-w-0 truncate text-slate-800">
+                              <strong className="font-medium">{d.fileName}</strong>
+                              {d.documentType && (
+                                <span className="text-slate-500"> · {d.documentType}</span>
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setQuickPreviewDoc(d)}
+                              className="no-print inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              Abrir
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </dd>
+                </div>
               </dl>
+
+              {showChecklist && (
+                <div className="no-print">
+                  <ClientDocChecklistPanel
+                    causeType={legalCase.causeType}
+                    savedChecklist={legalCase.docChecklist}
+                    linkedDocuments={caseDocuments}
+                    isLocked={isLocked}
+                    onSaveChecklist={(next) => onSaveDocChecklist(legalCase.id, next)}
+                    onPreviewDocument={setQuickPreviewDoc}
+                  />
+                </div>
+              )}
             </section>
 
             {/* Bloco de notas e acompanhamento datado */}
@@ -525,31 +679,36 @@ export function CaseDetailModal({
             {/* Gravações de áudio rápidas e discretas */}
             <div ref={audiosSectionRef}>
               <CaseAudioPanel
+                ref={audioPanelRef}
                 caseId={legalCase.id}
                 clientName={legalCase.clientName}
                 audios={sortedAudios}
                 isLocked={isLocked}
+                hideTopRecordButton
                 onCreateAudio={(meta) => onCreateAudio(legalCase.id, meta)}
                 onUpdateAudioTitle={onUpdateAudioTitle}
                 onUpdateAudioDrive={onUpdateAudioDrive}
                 onDeleteAudio={onDeleteAudio}
                 onAddNote={(data) => onAddNote(legalCase.id, data)}
                 onAudioActiveChange={onAudioActiveChange}
+                onRecordingStateChange={setRecState}
               />
             </div>
 
             {/* Documentos triados da Biblioteca vinculados ao processo */}
-            <CaseDocumentsPanel
-              documents={caseDocuments}
-              uploadingDriveDocIds={uploadingDriveDocIds}
-              onUploadToDrive={onUploadDocToDrive}
-              onUnassignDocument={onUnassignDocument}
-              onDeleteDocument={onDeleteDocument}
-              onOpenLibrary={() => {
-                onClose();
-                onOpenLibrary();
-              }}
-            />
+            <div ref={docsSectionRef}>
+              <CaseDocumentsPanel
+                documents={caseDocuments}
+                uploadingDriveDocIds={uploadingDriveDocIds}
+                onUploadToDrive={onUploadDocToDrive}
+                onUnassignDocument={onUnassignDocument}
+                onDeleteDocument={onDeleteDocument}
+                onOpenLibrary={() => {
+                  onClose();
+                  onOpenLibrary();
+                }}
+              />
+            </div>
 
             {/* Resumo de documentos e áudios apenas no PDF final */}
             {caseDocuments.length > 0 && (
@@ -850,6 +1009,13 @@ export function CaseDetailModal({
           )}
         </div>
       </div>
+
+      {quickPreviewDoc && (
+        <DocumentPreviewModal
+          doc={quickPreviewDoc}
+          onClose={() => setQuickPreviewDoc(null)}
+        />
+      )}
     </div>
   );
 }

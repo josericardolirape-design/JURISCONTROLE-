@@ -2,8 +2,13 @@ import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   Camera,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  FileCheck2,
   FolderOpen,
   MapPin,
+  Paperclip,
   Pencil,
   Phone,
   Plus,
@@ -11,24 +16,33 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { getChecklistProgress } from '../lib/docChecklist';
 import {
   buildWhatsAppUrl,
   getCaseMissingFields,
   getCasePhones,
   getWhatsappPhone,
 } from '../lib/legalUtils';
-import type { LegalCase } from '../types/legal';
+import type {
+  CaseDocument,
+  ClientDocChecklistItem,
+  LegalCase,
+} from '../types/legal';
+import { ClientDocChecklistPanel } from './ClientDocChecklistPanel';
+import { DocumentPreviewModal } from './DocumentPreviewModal';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface ClientsViewProps {
   cases: LegalCase[];
+  caseDocuments: CaseDocument[];
   onEditCase: (legalCase: LegalCase) => void;
   onSelectCase: (legalCase: LegalCase) => void;
   onNewClient: () => void;
   onOpenScanner: (caseId: string | null) => void;
+  onSaveDocChecklist: (caseId: string, next: ClientDocChecklistItem[]) => Promise<void>;
 }
 
-type ClientFilter = 'todos' | 'incompletos';
+type ClientFilter = 'todos' | 'incompletos' | 'doc_pendentes';
 
 function onlyDigits(value: string): string {
   return value.replace(/\D/g, '');
@@ -36,13 +50,28 @@ function onlyDigits(value: string): string {
 
 export function ClientsView({
   cases,
+  caseDocuments,
   onEditCase,
   onSelectCase,
   onNewClient,
   onOpenScanner,
+  onSaveDocChecklist,
 }: ClientsViewProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ClientFilter>('todos');
+  const [expandedChecklistId, setExpandedChecklistId] = useState<string | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<CaseDocument | null>(null);
+
+  const docsByCase = useMemo(() => {
+    const map = new Map<string, CaseDocument[]>();
+    for (const d of caseDocuments) {
+      if (!d.caseId) continue;
+      const list = map.get(d.caseId) ?? [];
+      list.push(d);
+      map.set(d.caseId, list);
+    }
+    return map;
+  }, [caseDocuments]);
 
   const clientRows = useMemo(() => {
     return cases
@@ -52,21 +81,29 @@ export function ClientsView({
         const missing = getCaseMissingFields(c).filter(
           (f) => f === 'CPF' || f === 'Telefone' || f === 'Endereço',
         );
-        return { legalCase: c, phones, waPhone, missing };
+        const linkedDocs = docsByCase.get(c.id) ?? [];
+        const checklistProgress = getChecklistProgress(c.docChecklist);
+        return { legalCase: c, phones, waPhone, missing, linkedDocs, checklistProgress };
       })
       .sort((a, b) => a.legalCase.clientName.localeCompare(b.legalCase.clientName, 'pt-BR'));
-  }, [cases]);
+  }, [cases, docsByCase]);
 
   const incompleteCount = useMemo(
     () => clientRows.filter((r) => r.missing.length > 0).length,
     [clientRows],
   );
 
+  const pendingDocsClientsCount = useMemo(
+    () => clientRows.filter((r) => r.checklistProgress.missingRequiredCount > 0).length,
+    [clientRows],
+  );
+
   const filtered = useMemo(() => {
     const rawTerm = search.trim().toLowerCase();
     const digitTerm = onlyDigits(rawTerm);
-    return clientRows.filter(({ legalCase, phones, missing }) => {
+    return clientRows.filter(({ legalCase, phones, missing, checklistProgress }) => {
       if (filter === 'incompletos' && missing.length === 0) return false;
+      if (filter === 'doc_pendentes' && checklistProgress.missingRequiredCount === 0) return false;
       if (!rawTerm) return true;
       const textHit =
         legalCase.clientName.toLowerCase().includes(rawTerm) ||
@@ -192,6 +229,22 @@ export function ClientsView({
               <span className="font-mono ml-1 text-red-700 tabular-nums">{incompleteCount}</span>
             </button>
           )}
+          {pendingDocsClientsCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setFilter('doc_pendentes')}
+              className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                filter === 'doc_pendentes'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Doc. pendentes{' '}
+              <span className="font-mono ml-1 text-amber-700 tabular-nums">
+                {pendingDocsClientsCount}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -214,117 +267,200 @@ export function ClientsView({
             </button>
           </div>
         ) : (
-          filtered.map(({ legalCase, phones, waPhone, missing }) => {
+          filtered.map(({ legalCase, phones, waPhone, missing, linkedDocs, checklistProgress }) => {
             const waUrl = buildWhatsAppUrl(
               waPhone,
               `Olá ${legalCase.clientName}, aqui é do escritório jurídico.`,
             );
+            const isChecklistOpen = expandedChecklistId === legalCase.id;
+            const isLocked = legalCase.status === 'Encerrado';
             return (
               <div
                 key={legalCase.id}
-                className="p-4 sm:px-6 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/60 transition-colors"
+                className="p-4 sm:px-6 sm:py-4 space-y-3 hover:bg-slate-50/40 transition-colors"
               >
-                <div className="min-w-0 space-y-1.5 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                    <h3 className="text-base font-semibold text-slate-900">
-                      {legalCase.clientName}
-                    </h3>
-                    <span className="text-xs font-mono text-slate-500 tabular-nums">
-                      {legalCase.clientCpf || 'CPF pendente'}
-                    </span>
-                  </div>
-
-                  {/* Lista de telefones com indicação clara do WhatsApp */}
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700">
-                    {phones.length === 0 ? (
-                      <span className="inline-flex items-center gap-1 text-red-700">
-                        <Phone className="w-3.5 h-3.5" />
-                        Sem telefone cadastrado
+                <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                  <div className="min-w-0 space-y-1.5 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                      <h3 className="text-base font-semibold text-slate-900">
+                        {legalCase.clientName}
+                      </h3>
+                      <span className="text-xs font-mono text-slate-500 tabular-nums">
+                        {legalCase.clientCpf || 'CPF pendente'}
                       </span>
-                    ) : (
-                      phones.map((p, idx) => (
-                        <span
-                          key={`${p.number}-${idx}`}
-                          className="inline-flex items-center gap-1 font-mono tabular-nums"
-                        >
-                          {p.isWhatsapp ? (
-                            <WhatsAppIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          ) : (
-                            <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          )}
-                          <span>{p.number}</span>
-                          {p.label && (
-                            <span className="font-sans text-slate-500">({p.label})</span>
-                          )}
+                      <span className="text-xs text-slate-400">
+                        · {legalCase.causeType}
+                      </span>
+                    </div>
+
+                    {/* Lista de telefones com indicação clara do WhatsApp */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700">
+                      {phones.length === 0 ? (
+                        <span className="inline-flex items-center gap-1 text-red-700">
+                          <Phone className="w-3.5 h-3.5" />
+                          Sem telefone cadastrado
                         </span>
-                      ))
+                      ) : (
+                        phones.map((p, idx) => (
+                          <span
+                            key={`${p.number}-${idx}`}
+                            className="inline-flex items-center gap-1 font-mono tabular-nums"
+                          >
+                            {p.isWhatsapp ? (
+                              <WhatsAppIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            ) : (
+                              <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            )}
+                            <span>{p.number}</span>
+                            {p.label && (
+                              <span className="font-sans text-slate-500">({p.label})</span>
+                            )}
+                          </span>
+                        ))
+                      )}
+                    </div>
+
+                    <p className="text-xs text-slate-500 flex items-start gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                      <span className="leading-relaxed">
+                        {legalCase.clientAddress || 'Endereço não informado'}
+                      </span>
+                    </p>
+
+                    {missing.length > 0 && (
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-red-700">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>Cadastro incompleto: falta {missing.join(', ')}</span>
+                      </div>
+                    )}
+
+                    {/* Resumo de arquivos da Biblioteca e status do checklist */}
+                    <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                      <span
+                        className={`inline-flex items-center gap-1 font-medium tabular-nums ${
+                          linkedDocs.length > 0 ? 'text-blue-800' : 'text-slate-500'
+                        }`}
+                      >
+                        <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                        Arquivos ({linkedDocs.length})
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedChecklistId((curr) =>
+                            curr === legalCase.id ? null : legalCase.id,
+                          )
+                        }
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium transition-colors cursor-pointer ${
+                          checklistProgress.missingRequiredCount > 0
+                            ? 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                        }`}
+                      >
+                        <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="tabular-nums">
+                          Checklist ({checklistProgress.receivedCount}/{checklistProgress.totalCount})
+                        </span>
+                        {isChecklistOpen ? (
+                          <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                      </button>
+                    </div>
+
+                    {linkedDocs.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {linkedDocs.slice(0, 6).map((d) => (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => setPreviewDoc(d)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-[11px] text-slate-700 hover:text-blue-800 border border-slate-200 max-w-full cursor-pointer"
+                            title={`Abrir ${d.fileName}`}
+                          >
+                            <Eye className="w-3 h-3 shrink-0" />
+                            <span className="truncate max-w-[180px]">{d.fileName}</span>
+                          </button>
+                        ))}
+                        {linkedDocs.length > 6 && (
+                          <span className="text-[11px] text-slate-500">
+                            +{linkedDocs.length - 6} mais
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
 
-                  <p className="text-xs text-slate-500 flex items-start gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                    <span className="leading-relaxed">
-                      {legalCase.clientAddress || 'Endereço não informado'}
-                    </span>
-                  </p>
-
-                  {missing.length > 0 && (
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-red-700">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>Cadastro incompleto: falta {missing.join(', ')}</span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 no-print">
-                  {waUrl && (
-                    <a
-                      href={waUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-emerald-3d min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
-                    >
-                      <WhatsAppIcon className="w-4 h-4 shrink-0" />
-                      WhatsApp
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onOpenScanner(legalCase.id)}
-                    title="Digitalizar documentos deste cliente"
-                    className="btn-soft-3d min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                    Docs
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSelectCase(legalCase)}
-                    className="btn-soft-3d min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
-                  >
-                    <FolderOpen className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                    Processo
-                  </button>
-                  {legalCase.status !== 'Encerrado' && (
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 no-print">
+                    {waUrl && (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-emerald-3d min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+                      >
+                        <WhatsAppIcon className="w-4 h-4 shrink-0" />
+                        WhatsApp
+                      </a>
+                    )}
                     <button
                       type="button"
-                      onClick={() => onEditCase(legalCase)}
-                      className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer border ${
-                        missing.length > 0
-                          ? 'bg-red-50 border-red-200 text-red-800 hover:bg-red-100'
-                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                      }`}
+                      onClick={() => onOpenScanner(legalCase.id)}
+                      title="Digitalizar documentos deste cliente"
+                      className="btn-soft-3d min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
                     >
-                      <Pencil className="w-3.5 h-3.5 shrink-0" />
-                      {missing.length > 0 ? 'Completar' : 'Editar'}
+                      <Camera className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                      Docs
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => onSelectCase(legalCase)}
+                      className="btn-soft-3d min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                      Processo
+                    </button>
+                    {!isLocked && (
+                      <button
+                        type="button"
+                        onClick={() => onEditCase(legalCase)}
+                        className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer border ${
+                          missing.length > 0
+                            ? 'bg-red-50 border-red-200 text-red-800 hover:bg-red-100'
+                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Pencil className="w-3.5 h-3.5 shrink-0" />
+                        {missing.length > 0 ? 'Completar' : 'Editar'}
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {/* Painel expansível de checklist de documentos necessários */}
+                {isChecklistOpen && (
+                  <div className="pt-1 no-print">
+                    <ClientDocChecklistPanel
+                      causeType={legalCase.causeType}
+                      savedChecklist={legalCase.docChecklist}
+                      linkedDocuments={linkedDocs}
+                      isLocked={isLocked}
+                      onSaveChecklist={(next) => onSaveDocChecklist(legalCase.id, next)}
+                      onPreviewDocument={setPreviewDoc}
+                    />
+                  </div>
+                )}
               </div>
             );
           })
         )}
       </div>
+
+      {previewDoc && (
+        <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} />
+      )}
     </div>
   );
 }

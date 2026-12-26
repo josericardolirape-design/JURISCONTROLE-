@@ -24,6 +24,7 @@ import {
   type CaseDocument,
   type CaseFormDraft,
   type CaseNote,
+  type ClientDocChecklistItem,
   type ClientPhone,
   type Colleague,
   type CustomInstallmentDraft,
@@ -37,6 +38,7 @@ import {
 } from '../types/legal';
 import { deleteAudioBlobs } from './audioStore';
 import { deleteDocumentBlob, deleteDocumentBlobs } from './docStore';
+import { createDefaultChecklist, sanitizeChecklistItems } from '../lib/docChecklist';
 
 function makeSafeId(prefix: string): string {
   const rand =
@@ -320,6 +322,7 @@ export async function createCaseWithInstallments(
     installmentCount: Math.max(0, Math.min(SCHEMA_LIMITS.MAX_INSTALLMENTS, Math.round(draft.installmentCount))),
     status: draft.status,
     notes: sanitizeString(draft.notes, SCHEMA_LIMITS.MAX_NOTES),
+    docChecklist: createDefaultChecklist(),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -572,6 +575,22 @@ export async function updateCaseNotesText(caseId: string, notes: string): Promis
       notes: sanitizeString(notes, SCHEMA_LIMITS.MAX_NOTES),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cases/${caseId}`);
+  }
+}
+
+export async function updateCaseDocChecklist(
+  caseId: string,
+  checklist: ClientDocChecklistItem[],
+): Promise<ClientDocChecklistItem[]> {
+  const clean = sanitizeChecklistItems(checklist);
+  try {
+    await updateDoc(doc(db, 'cases', caseId), {
+      docChecklist: clean,
+      updatedAt: serverTimestamp(),
+    });
+    return clean;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `cases/${caseId}`);
   }

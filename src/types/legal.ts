@@ -64,6 +64,8 @@ export const SCHEMA_LIMITS = {
   MAX_INSTALLMENTS: 60,
   MAX_SPLITS: 10,
   MAX_PHONES: 8,
+  MAX_CHECKLIST_ITEMS: 25,
+  MAX_CHECKLIST_LABEL: 100,
   MIN_ALERT_DAYS: 1,
   MAX_ALERT_DAYS: 60,
 } as const;
@@ -90,6 +92,13 @@ export interface ClientPhone {
   isWhatsapp: boolean;
 }
 
+export interface ClientDocChecklistItem {
+  id: string;
+  label: string;
+  required: boolean;
+  received: boolean;
+}
+
 export interface LegalCase {
   id: string;
   ownerId: string;
@@ -110,6 +119,7 @@ export interface LegalCase {
   installmentCount: number;
   status: CaseStatus;
   notes: string;
+  docChecklist?: ClientDocChecklistItem[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }

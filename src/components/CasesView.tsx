@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   Mic,
+  Paperclip,
   Pencil,
   Plus,
   Printer,
@@ -23,16 +24,25 @@ import {
   getWhatsappPhone,
   safeExternalUrl,
 } from '../lib/legalUtils';
-import { CASE_STATUSES, CAUSE_TYPES, type CaseAudio, type LegalCase, type Installment } from '../types/legal';
+import {
+  CASE_STATUSES,
+  CAUSE_TYPES,
+  type CaseAudio,
+  type CaseDocument,
+  type Installment,
+  type LegalCase,
+} from '../types/legal';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface CasesViewProps {
   cases: LegalCase[];
   installments: Installment[];
   caseAudios: CaseAudio[];
+  caseDocuments: CaseDocument[];
   alertDaysAhead: number;
   onSelectCase: (legalCase: LegalCase) => void;
   onOpenAudios: (legalCase: LegalCase) => void;
+  onOpenDocuments: (legalCase: LegalCase) => void;
   onEditCase: (legalCase: LegalCase) => void;
   onNewCase: () => void;
   onOpenScanner: () => void;
@@ -48,9 +58,11 @@ export function CasesView({
   cases,
   installments,
   caseAudios,
+  caseDocuments,
   alertDaysAhead,
   onSelectCase,
   onOpenAudios,
+  onOpenDocuments,
   onEditCase,
   onNewCase,
   onOpenScanner,
@@ -126,6 +138,16 @@ export function CasesView({
     }
     return map;
   }, [caseAudios]);
+
+  const docCountByCase = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const d of caseDocuments) {
+      if (d.caseId) {
+        map.set(d.caseId, (map.get(d.caseId) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [caseDocuments]);
 
   const filtered = useMemo(() => {
     const rawTerm = search.trim().toLowerCase();
@@ -519,7 +541,7 @@ export function CasesView({
                               )}
                             </td>
                             <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-2.5">
+                              <div className="inline-flex items-center gap-2">
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -530,9 +552,28 @@ export function CasesView({
                                   aria-label={`Áudios de ${c.clientName}`}
                                   className="min-h-[32px] inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-800 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer no-print"
                                 >
-                                  <Mic className="w-3.5 h-3.5" />
+                                  <Mic className="w-3.5 h-3.5 shrink-0" />
                                   <span className="font-mono tabular-nums">
-                                    {audioCountByCase.get(c.id) ?? 0}
+                                    ({audioCountByCase.get(c.id) ?? 0})
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenDocuments(c);
+                                  }}
+                                  title="Abrir anexos vindos da Biblioteca"
+                                  aria-label={`Anexos da biblioteca de ${c.clientName}`}
+                                  className={`min-h-[32px] inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer no-print ${
+                                    (docCountByCase.get(c.id) ?? 0) > 0
+                                      ? 'bg-blue-50 hover:bg-blue-100 text-blue-800'
+                                      : 'bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-800'
+                                  }`}
+                                >
+                                  <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="font-mono tabular-nums">
+                                    ({docCountByCase.get(c.id) ?? 0})
                                   </span>
                                 </button>
                                 {waUrl && (
@@ -683,6 +724,25 @@ export function CasesView({
                             <Mic className="w-3.5 h-3.5 shrink-0" />
                             <span className="tabular-nums">
                               Áudios ({audioCountByCase.get(c.id) ?? 0})
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenDocuments(c);
+                            }}
+                            aria-label={`Anexos da biblioteca de ${c.clientName}`}
+                            className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border font-medium whitespace-nowrap cursor-pointer ${
+                              (docCountByCase.get(c.id) ?? 0) > 0
+                                ? 'bg-blue-50 border-blue-200 text-blue-800'
+                                : 'bg-slate-50 border-slate-200 text-slate-800'
+                            }`}
+                          >
+                            <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                            <span className="tabular-nums">
+                              Anexos ({docCountByCase.get(c.id) ?? 0})
                             </span>
                           </button>
 

@@ -108,6 +108,23 @@ service cloud.firestore {
         );
     }
 
+    function isValidDocChecklistList(items) {
+      return items is list &&
+        items.size() <= 25 &&
+        (
+          items.size() == 0 ||
+          (
+            items[0] is map &&
+            items[0].keys().hasAll(['id', 'label', 'required', 'received']) &&
+            items[0].keys().hasOnly(['id', 'label', 'required', 'received']) &&
+            isValidId(items[0].id) &&
+            items[0].label is string && items[0].label.size() >= 1 && items[0].label.size() <= 100 &&
+            items[0].required is bool &&
+            items[0].received is bool
+          )
+        );
+    }
+
     // --- Entity Validation Blueprints ---
     function isValidLegalCase(data) {
       return data.keys().hasAll([
@@ -149,6 +166,7 @@ service cloud.firestore {
         'installmentCount',
         'status',
         'notes',
+        'docChecklist',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -171,6 +189,7 @@ service cloud.firestore {
       data.installmentCount is number && data.installmentCount >= 0 && data.installmentCount <= 60 &&
       isValidCaseStatus(data.status) &&
       data.notes is string && data.notes.size() <= 4000 &&
+      (!('docChecklist' in data) || isValidDocChecklistList(data.docChecklist)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -451,6 +470,10 @@ service cloud.firestore {
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'notes',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'docChecklist',
             'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly([

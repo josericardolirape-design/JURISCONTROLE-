@@ -114,6 +114,10 @@
           "maxLength": 4000,
           "description": "Bloco de notas geral e observações sobre o caso."
         },
+        "docChecklist": {
+          "type": "array",
+          "description": "Checklist editável (máx. 25 itens) de documentos necessários do cliente ({ id, label, required, received })."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

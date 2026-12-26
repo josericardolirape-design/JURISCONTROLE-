@@ -55,6 +55,7 @@ import {
   updateCaseAudioDriveLink,
   updateCaseAudioTitle,
   updateCaseDetails,
+  updateCaseDocChecklist,
   updateCaseDocumentAnalysis,
   updateCaseDocumentDriveLink,
   updateCaseNote,
@@ -69,6 +70,7 @@ import type {
   CaseDocument,
   CaseFormDraft,
   CaseNote,
+  ClientDocChecklistItem,
   Colleague,
   CustomInstallmentDraft,
   DocumentMatchMethod,
@@ -120,7 +122,7 @@ export default function App() {
   const [alertPopupMode, setAlertPopupMode] = useState<'closed' | 'auto' | 'manual'>('closed');
   const [dataLoadedOnce, setDataLoadedOnce] = useState(false);
   const [audioActive, setAudioActive] = useState(false);
-  const [focusAudiosOnOpen, setFocusAudiosOnOpen] = useState(false);
+  const [focusSectionOnOpen, setFocusSectionOnOpen] = useState<'audios' | 'docs' | null>(null);
 
   const alertDaysAhead = preferences?.alertDaysAhead ?? 7;
   const defaultCourt = preferences?.defaultCourt ?? 'TJSP';
@@ -213,7 +215,7 @@ export default function App() {
       setAlertPopupMode('closed');
       setDataLoadedOnce(false);
       setAudioActive(false);
-      setFocusAudiosOnOpen(false);
+      setFocusSectionOnOpen(null);
       return;
     }
     void loadData(user.uid);
@@ -417,6 +419,21 @@ export default function App() {
     } catch (err) {
       console.error(err);
       setDataError('Não foi possível salvar as anotações gerais.');
+      throw err;
+    }
+  }
+
+  async function handleSaveDocChecklist(caseId: string, checklist: ClientDocChecklistItem[]) {
+    if (!user) return;
+    try {
+      const saved = await updateCaseDocChecklist(caseId, checklist);
+      setCases((prev) =>
+        prev.map((c) => (c.id === caseId ? { ...c, docChecklist: saved } : c)),
+      );
+      showToast('Checklist de documentos atualizado.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível salvar o checklist de documentos.');
       throw err;
     }
   }
@@ -854,9 +871,13 @@ export default function App() {
     setView('novo');
   }
 
-  function openCaseDetail(legalCase: LegalCase, mode: CaseDetailMode, focusAudios = false) {
+  function openCaseDetail(
+    legalCase: LegalCase,
+    mode: CaseDetailMode,
+    focusSection: 'audios' | 'docs' | null = null,
+  ) {
     setSelectedCaseMode(mode);
-    setFocusAudiosOnOpen(focusAudios);
+    setFocusSectionOnOpen(focusSection);
     setSelectedCaseId(legalCase.id);
   }
 
@@ -1073,9 +1094,11 @@ export default function App() {
                   cases={cases}
                   installments={installments}
                   caseAudios={caseAudios}
+                  caseDocuments={caseDocuments}
                   alertDaysAhead={alertDaysAhead}
-                  onSelectCase={(c) => openCaseDetail(c, 'processo', false)}
-                  onOpenAudios={(c) => openCaseDetail(c, 'processo', true)}
+                  onSelectCase={(c) => openCaseDetail(c, 'processo', null)}
+                  onOpenAudios={(c) => openCaseDetail(c, 'processo', 'audios')}
+                  onOpenDocuments={(c) => openCaseDetail(c, 'processo', 'docs')}
                   onEditCase={openEditCaseForm}
                   onNewCase={openNewCaseForm}
                   onOpenScanner={() => openScanner(null)}
@@ -1085,10 +1108,12 @@ export default function App() {
               {view === 'clientes' && (
                 <ClientsView
                   cases={cases}
+                  caseDocuments={caseDocuments}
                   onEditCase={openEditCaseForm}
-                  onSelectCase={(c) => openCaseDetail(c, 'processo', false)}
+                  onSelectCase={(c) => openCaseDetail(c, 'processo', null)}
                   onNewClient={openNewCaseForm}
                   onOpenScanner={(caseId) => openScanner(caseId)}
+                  onSaveDocChecklist={handleSaveDocChecklist}
                 />
               )}
 
@@ -1104,7 +1129,7 @@ export default function App() {
                   onUnassignDocument={handleUnassignDocument}
                   onUploadToDrive={handleUploadDocumentToDrive}
                   onDeleteDocument={handleDeleteDocument}
-                  onOpenCase={(c) => openCaseDetail(c, 'processo', false)}
+                  onOpenCase={(c) => openCaseDetail(c, 'processo', null)}
                 />
               )}
 
@@ -1114,7 +1139,7 @@ export default function App() {
                   installments={installments}
                   alertDaysAhead={alertDaysAhead}
                   onNewCase={openNewCaseForm}
-                  onSelectCase={(c) => openCaseDetail(c, 'financeiro', false)}
+                  onSelectCase={(c) => openCaseDetail(c, 'financeiro', null)}
                   onTogglePaid={(inst, next) => void handleTogglePaid(inst, next)}
                   onOpenScanner={() => openScanner(null)}
                   onOpenColleaguesModal={() => setColleaguesModalOpen(true)}
@@ -1200,11 +1225,11 @@ export default function App() {
           caseDocuments={selectedDocuments}
           uploadingDriveDocIds={uploadingDriveDocIds}
           alertDaysAhead={alertDaysAhead}
-          autoFocusAudios={focusAudiosOnOpen}
+          autoFocusSection={focusSectionOnOpen}
           onAudioActiveChange={setAudioActive}
           onClose={() => {
             setSelectedCaseId(null);
-            setFocusAudiosOnOpen(false);
+            setFocusSectionOnOpen(null);
           }}
           onSwitchMode={setSelectedCaseMode}
           onEdit={openEditCaseForm}
@@ -1226,6 +1251,7 @@ export default function App() {
           onUploadDocToDrive={handleUploadDocumentToDrive}
           onUnassignDocument={handleUnassignDocument}
           onDeleteDocument={handleDeleteDocument}
+          onSaveDocChecklist={handleSaveDocChecklist}
           onOpenLibrary={() => setView('biblioteca')}
           onOpenColleaguesModal={() => setColleaguesModalOpen(true)}
         />

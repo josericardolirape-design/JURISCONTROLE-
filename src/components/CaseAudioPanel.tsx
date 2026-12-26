@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
   CloudUpload,
   Download,
@@ -24,11 +24,24 @@ import {
 } from '../services/transcriptionService';
 import type { CaseAudio } from '../types/legal';
 
+export interface CaseAudioPanelHandle {
+  startRecording: () => void;
+  stopRecording: (discard?: boolean) => void;
+}
+
+export interface AudioRecordingState {
+  recording: boolean;
+  elapsedSec: number;
+  saving: boolean;
+  autoTranscribe: boolean;
+}
+
 interface CaseAudioPanelProps {
   caseId: string;
   clientName: string;
   audios: CaseAudio[];
   isLocked: boolean;
+  hideTopRecordButton?: boolean;
   onCreateAudio: (meta: {
     id: string;
     title: string;
@@ -46,6 +59,7 @@ interface CaseAudioPanelProps {
   onDeleteAudio: (audioId: string) => Promise<void>;
   onAddNote: (data: { entryDate: string; text: string }) => Promise<void>;
   onAudioActiveChange?: (active: boolean) => void;
+  onRecordingStateChange?: (state: AudioRecordingState) => void;
 }
 
 function pickSupportedAudioMime(): string {
@@ -80,17 +94,23 @@ function makeAudioId(): string {
   return `aud_${Date.now()}_${rand}`.slice(0, 128);
 }
 
-export function CaseAudioPanel({
-  clientName,
-  audios,
-  isLocked,
-  onCreateAudio,
-  onUpdateAudioTitle,
-  onUpdateAudioDrive,
-  onDeleteAudio,
-  onAddNote,
-  onAudioActiveChange,
-}: CaseAudioPanelProps) {
+export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelProps>(
+  function CaseAudioPanel(
+    {
+      clientName,
+      audios,
+      isLocked,
+      hideTopRecordButton = false,
+      onCreateAudio,
+      onUpdateAudioTitle,
+      onUpdateAudioDrive,
+      onDeleteAudio,
+      onAddNote,
+      onAudioActiveChange,
+      onRecordingStateChange,
+    },
+    ref,
+  ) {
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -123,6 +143,21 @@ export function CaseAudioPanel({
       onAudioActiveChange?.(false);
     };
   }, [isAudioBusy, onAudioActiveChange]);
+
+  useEffect(() => {
+    onRecordingStateChange?.({ recording, elapsedSec, saving, autoTranscribe });
+  }, [recording, elapsedSec, saving, autoTranscribe, onRecordingStateChange]);
+
+  useImperativeHandle(ref, () => ({
+    startRecording: () => {
+      if (!isLocked && !recording && !saving) {
+        void startRecording();
+      }
+    },
+    stopRecording: (discard = false) => {
+      stopRecording(discard);
+    },
+  }));
 
   // Limpa gravação e URLs de áudio ao fechar o modal
   useEffect(() => {
@@ -452,15 +487,17 @@ export function CaseAudioPanel({
               <Paperclip className="w-3.5 h-3.5" />
               Anexar
             </button>
-            <button
-              type="button"
-              onClick={() => void startRecording()}
-              disabled={saving}
-              className="btn-soft-3d min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Mic className="w-3.5 h-3.5 text-slate-700" />
-              Gravar áudio
-            </button>
+            {!hideTopRecordButton && (
+              <button
+                type="button"
+                onClick={() => void startRecording()}
+                disabled={saving}
+                className="btn-soft-3d min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Mic className="w-3.5 h-3.5 text-slate-700" />
+                Gravar áudio
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -724,4 +761,4 @@ export function CaseAudioPanel({
       )}
     </section>
   );
-}
+});
