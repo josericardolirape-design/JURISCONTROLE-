@@ -13,8 +13,13 @@ import {
 } from 'lucide-react';
 import { authorizeGoogleDrive, getDriveAccessToken } from '../lib/firebase';
 import { formatDateBr, formatDuration, getTodayIso, safeExternalUrl } from '../lib/legalUtils';
-import { deleteAudioBlob, getAudioBlob, saveAudioBlob } from '../services/audioStore';
-import { formatBytes, uploadFileToDrive } from '../services/driveService';
+import {
+  deleteAudioBlob,
+  getAudioBlob,
+  getExistingAudioIds,
+  saveAudioBlob,
+} from '../services/audioStore';
+import { downloadDriveFileBlob, formatBytes, uploadFileToDrive } from '../services/driveService';
 import {
   buildDateFromIsoAndTitle,
   formatWhatsAppAudioNotes,
@@ -23,6 +28,24 @@ import {
   transcribeAudioBlob,
 } from '../services/transcriptionService';
 import type { CaseAudio } from '../types/legal';
+
+const AUTO_DRIVE_AUDIO_KEY = 'juriscontrole_auto_drive_audio';
+
+function getAutoDriveAudioPref(): boolean {
+  try {
+    return window.localStorage.getItem(AUTO_DRIVE_AUDIO_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setAutoDriveAudioPref(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(AUTO_DRIVE_AUDIO_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignora falha de armazenamento local
+  }
+}
 
 export interface CaseAudioPanelHandle {
   startRecording: () => void;
@@ -39,6 +62,7 @@ export interface AudioRecordingState {
 interface CaseAudioPanelProps {
   caseId: string;
   clientName: string;
+  clientCpf?: string;
   audios: CaseAudio[];
   isLocked: boolean;
   hideTopRecordButton?: boolean;
@@ -98,6 +122,7 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
   function CaseAudioPanel(
     {
       clientName,
+      clientCpf,
       audios,
       isLocked,
       hideTopRecordButton = false,
@@ -123,6 +148,10 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
   const [autoTranscribe, setAutoTranscribe] = useState<boolean>(() => getAutoTranscribePref());
+  const [autoUploadDrive, setAutoUploadDrive] = useState<boolean>(() => getAutoDriveAudioPref());
+  const [localAudioIds, setLocalAudioIds] = useState<Set<string>>(() => new Set());
+  const [localCheckReady, setLocalCheckReady] = useState(false);
+  const [loadingDriveId, setLoadingDriveId] = useState<string | null>(null);
   const [transcribingId, setTranscribingId] = useState<string | null>(null);
   const [transcribeStatus, setTranscribeStatus] = useState<
     Record<string, { kind: 'ok' | 'error'; message: string }>
@@ -158,6 +187,24 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
       stopRecording(discard);
     },
   }));
+
+  useEffect(() => {
+    let active = true;
+    const ids = audios.map((a) => a.id);
+    if (ids.length === 0) {
+      setLocalAudioIds(new Set());
+      setLocalCheckReady(true);
+      return;
+    }
+    void getExistingAudioIds(ids).then((found) => {
+      if (!active) return;
+      setLocalAudioIds(found);
+      setLocalCheckReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [audios]);
 
   // Limpa gravação e URLs de áudio ao fechar o modal
   useEffect(() => {
@@ -303,11 +350,46 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
     }
   }
 
+  async function resolveAudioBlob(audio: CaseAudio, allowDrivePrompt: boolean): Promise<Blob | null> {
+    const local = await getAudioBlob(audio.id);
+    if (local) return local;
+    if (!audio.driveFileId) return null;
+
+    if (!getDriveAccessToken()) {
+      if (!allowDrivePrompt) return null;
+      await authorizeGoogleDrive();
+    }
+
+    setLoadingDriveId(audio.id);
+    try {
+      const downloaded = await downloadDriveFileBlob(audio.driveFileId);
+      const typed =
+        downloaded.type || !audio.mimeType
+          ? downloaded
+          : new Blob([downloaded], { type: audio.mimeType });
+      await saveAudioBlob(audio.id, typed);
+      setLocalAudioIds((prev) => {
+        const next = new Set(prev);
+        next.add(audio.id);
+        return next;
+      });
+      return typed;
+    } finally {
+      setLoadingDriveId((current) => (current === audio.id ? null : current));
+    }
+  }
+
   async function handleManualTranscribe(audio: CaseAudio) {
     if (isLocked || transcribingId) return;
     setError(null);
     setMissingLocalId(null);
-    const blob = await getAudioBlob(audio.id);
+    let blob: Blob | null = null;
+    try {
+      blob = await resolveAudioBlob(audio, true);
+    } catch {
+      setError('Não foi possível baixar o áudio do Google Drive para transcrever.');
+      return;
+    }
     if (!blob) {
       setMissingLocalId(audio.id);
       return;
@@ -319,6 +401,45 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
   function handleToggleAutoTranscribe(next: boolean) {
     setAutoTranscribe(next);
     setAutoTranscribePref(next);
+  }
+
+  function handleToggleAutoUploadDrive(next: boolean) {
+    setAutoUploadDrive(next);
+    setAutoDriveAudioPref(next);
+    if (next && !getDriveAccessToken()) {
+      void authorizeGoogleDrive().catch(() => {
+        setError('Autorize o Google Drive para enviar novas gravações automaticamente.');
+      });
+    }
+  }
+
+  async function uploadBlobToDriveForAudio(audio: CaseAudio, blob: Blob, allowPrompt: boolean) {
+    setUploadingId(audio.id);
+    try {
+      if (!getDriveAccessToken()) {
+        if (!allowPrompt) return;
+        await authorizeGoogleDrive();
+      }
+      const ext = extensionFromMime(audio.mimeType);
+      const safeClient = clientName.replace(/[^a-zA-Z0-9_\- ]/g, '').trim().slice(0, 40) || 'cliente';
+      const safeTitle = audio.title.replace(/[^a-zA-Z0-9_\- ]/g, '').trim().slice(0, 40) || 'audio';
+      const uploaded = await uploadFileToDrive({
+        blob,
+        filename: `${safeClient} - ${safeTitle} (${audio.recordedDate}).${ext}`,
+        mimeType: audio.mimeType || 'audio/webm',
+        clientFolder: {
+          name: clientName,
+          cpf: clientCpf || '',
+        },
+      });
+      await onUpdateAudioDrive(audio.id, uploaded.id, uploaded.webViewLink || '');
+    } catch {
+      if (allowPrompt) {
+        setError('Não foi possível enviar o áudio ao Google Drive. Autorize o acesso e tente novamente.');
+      }
+    } finally {
+      setUploadingId((current) => (current === audio.id ? null : current));
+    }
   }
 
   async function persistAudioBlob(
@@ -343,6 +464,11 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
         mimeType,
         sizeBytes: blob.size,
       });
+      setLocalAudioIds((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
     } catch {
       await deleteAudioBlob(id);
       setError('Não foi possível salvar a gravação neste processo.');
@@ -350,8 +476,13 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
       setSaving(false);
     }
 
-    if (savedAudio && shouldAutoTranscribe) {
-      void transcribeAndSaveNote(savedAudio, blob, recordedAt);
+    if (savedAudio) {
+      if (shouldAutoTranscribe) {
+        void transcribeAndSaveNote(savedAudio, blob, recordedAt);
+      }
+      if (autoUploadDrive || Boolean(getDriveAccessToken())) {
+        void uploadBlobToDriveForAudio(savedAudio, blob, autoUploadDrive);
+      }
     }
   }
 
@@ -384,7 +515,13 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
       setPlayingUrl(null);
       return;
     }
-    const blob = await getAudioBlob(audio.id);
+    let blob: Blob | null = null;
+    try {
+      blob = await resolveAudioBlob(audio, true);
+    } catch {
+      setError('Não foi possível carregar o áudio do Google Drive. Autorize o acesso e tente novamente.');
+      return;
+    }
     if (!blob) {
       setMissingLocalId(audio.id);
       return;
@@ -396,7 +533,15 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
   }
 
   async function handleDownload(audio: CaseAudio) {
-    const blob = await getAudioBlob(audio.id);
+    setError(null);
+    setMissingLocalId(null);
+    let blob: Blob | null = null;
+    try {
+      blob = await resolveAudioBlob(audio, true);
+    } catch {
+      setError('Não foi possível baixar o áudio do Google Drive.');
+      return;
+    }
     if (!blob) {
       setMissingLocalId(audio.id);
       return;
@@ -421,25 +566,7 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
       setMissingLocalId(audio.id);
       return;
     }
-    setUploadingId(audio.id);
-    try {
-      if (!getDriveAccessToken()) {
-        await authorizeGoogleDrive();
-      }
-      const ext = extensionFromMime(audio.mimeType);
-      const safeClient = clientName.replace(/[^a-zA-Z0-9_\- ]/g, '').trim().slice(0, 40) || 'cliente';
-      const safeTitle = audio.title.replace(/[^a-zA-Z0-9_\- ]/g, '').trim().slice(0, 40) || 'audio';
-      const uploaded = await uploadFileToDrive({
-        blob,
-        filename: `${safeClient} - ${safeTitle} (${audio.recordedDate}).${ext}`,
-        mimeType: audio.mimeType || 'audio/webm',
-      });
-      await onUpdateAudioDrive(audio.id, uploaded.id, uploaded.webViewLink || '');
-    } catch {
-      setError('Não foi possível enviar o áudio ao Google Drive. Autorize o acesso e tente novamente.');
-    } finally {
-      setUploadingId(null);
-    }
+    await uploadBlobToDriveForAudio(audio, blob, true);
   }
 
   async function handleSaveTitle(audioId: string) {
@@ -502,17 +629,28 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
         )}
       </div>
 
-      {/* Preferência discreta de transcrição automática */}
+      {/* Preferências discretas de transcrição e envio automático ao Drive */}
       {!isLocked && (
-        <label className="inline-flex items-center gap-2 text-xs text-slate-600 select-none cursor-pointer">
-          <input
-            type="checkbox"
-            checked={autoTranscribe}
-            onChange={(e) => handleToggleAutoTranscribe(e.target.checked)}
-            className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600 cursor-pointer"
-          />
-          Transcrever automaticamente para o bloco de notas (dia e hora)
-        </label>
+        <div className="flex flex-col gap-1.5">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-600 select-none cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoTranscribe}
+              onChange={(e) => handleToggleAutoTranscribe(e.target.checked)}
+              className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600 cursor-pointer"
+            />
+            Transcrever automaticamente para o bloco de notas (dia e hora)
+          </label>
+          <label className="inline-flex items-center gap-2 text-xs text-slate-600 select-none cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoUploadDrive}
+              onChange={(e) => handleToggleAutoUploadDrive(e.target.checked)}
+              className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600 cursor-pointer"
+            />
+            Enviar automaticamente ao Google Drive (ouvir em qualquer aparelho)
+          </label>
+        </div>
       )}
 
       {/* Barra discreta de gravação */}
@@ -609,20 +747,31 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
                       {formatDateBr(audio.recordedDate)}
                       {audio.durationSec > 0 ? ` · ${formatDuration(audio.durationSec)}` : ''}
                       {audio.sizeBytes > 0 ? ` · ${formatBytes(String(audio.sizeBytes))}` : ''}
-                      {driveLink ? ' · No Google Drive' : ' · Neste aparelho'}
+                      {driveLink
+                        ? ' · No Google Drive'
+                        : localCheckReady
+                          ? localAudioIds.has(audio.id)
+                            ? ' · Neste aparelho'
+                            : ' · Em outro aparelho'
+                          : ''}
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
                       type="button"
+                      disabled={loadingDriveId === audio.id}
                       onClick={() => void handlePlay(audio)}
                       title={isPlaying ? 'Fechar player' : 'Ouvir áudio'}
                       aria-label={isPlaying ? 'Fechar player' : 'Ouvir áudio'}
-                      className="min-h-[32px] px-2.5 py-1 inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-800 cursor-pointer"
+                      className="min-h-[32px] px-2.5 py-1 inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-800 cursor-pointer disabled:opacity-50"
                     >
-                      <Play className="w-3 h-3" />
-                      {isPlaying ? 'Fechar' : 'Ouvir'}
+                      {loadingDriveId === audio.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Play className="w-3 h-3" />
+                      )}
+                      {loadingDriveId === audio.id ? 'Abrindo' : isPlaying ? 'Fechar' : 'Ouvir'}
                     </button>
                     {!isLocked && (
                       <button
@@ -739,10 +888,10 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
                 )}
 
                 {missingLocalId === audio.id && (
-                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 leading-relaxed">
                     {driveLink
-                      ? 'Arquivo local não está neste aparelho. Abra pelo ícone do Google Drive ao lado.'
-                      : 'Gravação feita em outro aparelho/navegador. Para ouvir em todos os dispositivos, envie ao Google Drive ao gravar.'}
+                      ? 'Não foi possível reproduzir aqui automaticamente. Abra pelo ícone do Google Drive ao lado.'
+                      : 'Este áudio ficou salvo apenas no navegador/aparelho onde foi gravado. Abra lá e clique no ícone da nuvem para enviar ao Google Drive — ou ative "Enviar automaticamente ao Google Drive" acima nas próximas gravações.'}
                   </p>
                 )}
 

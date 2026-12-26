@@ -776,9 +776,11 @@ export async function createCaseDocumentMeta(
       ? meta.confidence
       : 'baixa';
   const matchMethod: DocumentMatchMethod =
-    meta.matchMethod === 'cpf' || meta.matchMethod === 'nome' || meta.matchMethod === 'manual'
-      ? meta.matchMethod
-      : 'nenhum';
+    matchStatus === 'pendente'
+      ? 'nenhum'
+      : meta.matchMethod === 'cpf' || meta.matchMethod === 'nome' || meta.matchMethod === 'manual'
+        ? meta.matchMethod
+        : 'nenhum';
   const driveFileId = sanitizeString(meta.driveFileId || '', 128);
   const driveWebViewLink = sanitizeUrl(meta.driveWebViewLink || '');
   const addedDate = meta.addedDate && SCHEMA_LIMITS.DATE_PATTERN.test(meta.addedDate)
@@ -882,7 +884,7 @@ export async function assignCaseDocument(
     caseId: matchStatus === 'arquivado' ? sanitizeString(payload.caseId, 128) : '',
     clientName: matchStatus === 'arquivado' ? sanitizeString(payload.clientName, SCHEMA_LIMITS.MAX_CLIENT_NAME) : '',
     matchStatus,
-    matchMethod: payload.matchMethod,
+    matchMethod: matchStatus === 'pendente' ? 'nenhum' : payload.matchMethod,
     updatedAt: serverTimestamp(),
   };
   if (typeof payload.driveFileId === 'string') {

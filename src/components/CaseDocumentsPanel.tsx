@@ -10,7 +10,7 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { formatDateBr } from '../lib/legalUtils';
+import { formatDateBr, safeExternalUrl } from '../lib/legalUtils';
 import { formatBytes } from '../services/driveService';
 import type { CaseDocument } from '../types/legal';
 import { DocumentPreviewModal } from './DocumentPreviewModal';
@@ -67,6 +67,7 @@ export function CaseDocumentsPanel({
           {documents.map((doc) => {
             const isImage = (doc.mimeType || '').toLowerCase().startsWith('image/');
             const isUploading = uploadingDriveDocIds.includes(doc.id);
+            const safeDriveLink = safeExternalUrl(doc.driveWebViewLink);
             return (
               <div
                 key={doc.id}
@@ -101,9 +102,9 @@ export function CaseDocumentsPanel({
                     Abrir
                   </button>
 
-                  {doc.driveWebViewLink ? (
+                  {safeDriveLink ? (
                     <a
-                      href={doc.driveWebViewLink}
+                      href={safeDriveLink}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="btn-soft-3d min-h-[34px] inline-flex items-center justify-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700"

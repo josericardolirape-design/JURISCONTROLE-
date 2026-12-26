@@ -1,3 +1,4 @@
+import { auth } from '../lib/firebase';
 import type { DocumentConfidence } from '../types/legal';
 
 export interface DocumentIdentificationResult {
@@ -96,11 +97,19 @@ export async function identifyDocumentBlob(
 
   const fileBase64 = await blobToBase64(prepared.blob);
 
+  const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+  if (!idToken) {
+    throw new Error('Faça login novamente para ler o documento automaticamente.');
+  }
+
   let response: Response;
   try {
     response = await fetch('/api/identify-document', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
       body: JSON.stringify({
         fileBase64,
         mimeType: prepared.mimeType,

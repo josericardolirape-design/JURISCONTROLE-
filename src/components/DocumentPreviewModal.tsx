@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, ExternalLink, FileText, X } from 'lucide-react';
+import { safeExternalUrl } from '../lib/legalUtils';
 import { getDocumentBlob } from '../services/docStore';
 import { formatBytes } from '../services/driveService';
 import type { CaseDocument } from '../types/legal';
@@ -17,6 +18,7 @@ export function DocumentPreviewModal({ doc, onClose }: DocumentPreviewModalProps
   const isPdf =
     (doc.mimeType || '').toLowerCase() === 'application/pdf' ||
     doc.fileName.toLowerCase().endsWith('.pdf');
+  const safeDriveLink = safeExternalUrl(doc.driveWebViewLink);
 
   useEffect(() => {
     let active = true;
@@ -74,9 +76,9 @@ export function DocumentPreviewModal({ doc, onClose }: DocumentPreviewModalProps
                 <span className="hidden sm:inline">Baixar</span>
               </a>
             )}
-            {doc.driveWebViewLink && (
+            {safeDriveLink && (
               <a
-                href={doc.driveWebViewLink}
+                href={safeDriveLink}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn-primary-3d min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
@@ -108,9 +110,9 @@ export function DocumentPreviewModal({ doc, onClose }: DocumentPreviewModalProps
               <p className="text-xs text-slate-500 leading-relaxed">
                 O arquivo original fica salvo no navegador onde foi enviado. Envie ao Google Drive para abrir em qualquer celular ou computador.
               </p>
-              {doc.driveWebViewLink && (
+              {safeDriveLink && (
                 <a
-                  href={doc.driveWebViewLink}
+                  href={safeDriveLink}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn-primary-3d inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 text-xs font-semibold"

@@ -17,7 +17,7 @@ import {
   getDriveAccessToken,
   getDriveAccountEmail,
 } from '../lib/firebase';
-import { getTodayIso } from '../lib/legalUtils';
+import { getTodayIso, safeExternalUrl } from '../lib/legalUtils';
 import {
   buildPdfFromJpegPages,
   readFileAsDataUrl,
@@ -403,14 +403,14 @@ export function DocumentScannerModal({
             </div>
           )}
 
-          {uploadedLink && (
+          {safeExternalUrl(uploadedLink || '') && (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                 Documento salvo com sucesso no Google Drive.
               </span>
               <a
-                href={uploadedLink}
+                href={safeExternalUrl(uploadedLink || '')!}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 font-semibold text-emerald-800 underline whitespace-nowrap"
@@ -621,9 +621,9 @@ export function DocumentScannerModal({
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {file.webViewLink && (
+                        {safeExternalUrl(file.webViewLink || '') && (
                           <a
-                            href={file.webViewLink}
+                            href={safeExternalUrl(file.webViewLink || '')!}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="px-2 py-1 text-blue-700 font-medium hover:underline whitespace-nowrap"

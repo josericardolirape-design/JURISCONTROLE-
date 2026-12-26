@@ -1,3 +1,4 @@
+import { auth } from '../lib/firebase';
 import { formatDuration } from '../lib/legalUtils';
 import { SCHEMA_LIMITS } from '../types/legal';
 
@@ -117,11 +118,19 @@ export async function transcribeAudioBlob(blob: Blob, mimeType?: string): Promis
   const audioBase64 = await blobToBase64(blob);
   const resolvedMime = (mimeType || blob.type || 'audio/webm').split(';')[0].trim().toLowerCase();
 
+  const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+  if (!idToken) {
+    throw new Error('Faça login novamente para transcrever o áudio.');
+  }
+
   let response: Response;
   try {
     response = await fetch('/api/transcribe-audio', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
       body: JSON.stringify({
         audioBase64,
         mimeType: resolvedMime,

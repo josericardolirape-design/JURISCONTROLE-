@@ -40,6 +40,10 @@ service cloud.firestore {
       return val is string && val.size() <= 500 && val.matches('^$|^https?://.+$');
     }
 
+    function isValidOptionalDriveId(val) {
+      return val is string && val.size() <= 128 && val.matches('^$|^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidCauseType(val) {
       return val is string && val in [
         'Cível',
@@ -186,7 +190,8 @@ service cloud.firestore {
       isValidMoney(data.downPayment) &&
       isValidDateString(data.downPaymentDate) &&
       data.downPaymentPaid is bool &&
-      data.installmentCount is number && data.installmentCount >= 0 && data.installmentCount <= 60 &&
+      !(data.downPayment == 0 && data.downPaymentPaid == true) &&
+      data.installmentCount is int && data.installmentCount >= 0 && data.installmentCount <= 60 &&
       isValidCaseStatus(data.status) &&
       data.notes is string && data.notes.size() <= 4000 &&
       (!('docChecklist' in data) || isValidDocChecklistList(data.docChecklist)) &&
@@ -233,11 +238,12 @@ service cloud.firestore {
       data.processNumber is string && data.processNumber.size() <= 30 &&
       data.label is string && data.label.size() >= 1 && data.label.size() <= 40 &&
       data.kind is string && data.kind in ['sinal', 'parcela'] &&
-      data.number is number && data.number >= 0 && data.number <= 60 &&
+      data.number is int && data.number >= 0 && data.number <= 60 &&
       isValidMoney(data.amount) &&
       isValidStrictDateString(data.dueDate) &&
       data.paid is bool &&
       isValidDateString(data.paidAt) &&
+      ((data.paid == true && isValidStrictDateString(data.paidAt)) || (data.paid == false && data.paidAt == '')) &&
       (!('isSplit' in data) || data.isSplit is bool) &&
       (!('splits' in data) || isValidSplitsList(data.splits)) &&
       data.createdAt is timestamp &&
@@ -300,10 +306,10 @@ service cloud.firestore {
       isValidId(data.caseId) &&
       data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
       isValidStrictDateString(data.recordedDate) &&
-      data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 14400 &&
+      data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 14400 &&
       data.mimeType is string && data.mimeType.size() <= 80 &&
-      data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 200000000 &&
-      data.driveFileId is string && data.driveFileId.size() <= 128 &&
+      data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 200000000 &&
+      isValidOptionalDriveId(data.driveFileId) &&
       isValidProcessUrl(data.driveWebViewLink) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
@@ -355,7 +361,7 @@ service cloud.firestore {
       data.clientName is string && data.clientName.size() <= 120 &&
       data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
       data.mimeType is string && data.mimeType.size() <= 80 &&
-      data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 200000000 &&
+      data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 200000000 &&
       data.documentType is string && data.documentType.size() <= 60 &&
       data.detectedName is string && data.detectedName.size() <= 120 &&
       isValidOptionalCpf(data.detectedCpf) &&
@@ -363,7 +369,7 @@ service cloud.firestore {
       data.confidence is string && data.confidence in ['alta', 'media', 'baixa'] &&
       data.matchStatus is string && data.matchStatus in ['pendente', 'arquivado'] &&
       data.matchMethod is string && data.matchMethod in ['nenhum', 'cpf', 'nome', 'manual'] &&
-      data.driveFileId is string && data.driveFileId.size() <= 128 &&
+      isValidOptionalDriveId(data.driveFileId) &&
       isValidProcessUrl(data.driveWebViewLink) &&
       isValidStrictDateString(data.addedDate) &&
       data.createdAt is timestamp &&
@@ -414,7 +420,7 @@ service cloud.firestore {
       data.ownerId == request.auth.uid &&
       data.officeName is string && data.officeName.size() <= 120 &&
       data.oabNumber is string && data.oabNumber.size() <= 40 &&
-      data.alertDaysAhead is number && data.alertDaysAhead >= 1 && data.alertDaysAhead <= 60 &&
+      data.alertDaysAhead is int && data.alertDaysAhead >= 1 && data.alertDaysAhead <= 60 &&
       data.defaultCourt is string && data.defaultCourt.size() <= 20 &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
@@ -620,7 +626,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          (incoming().matchStatus == 'pendente' && incoming().caseId == '') ||
+          (incoming().matchStatus == 'pendente' && incoming().caseId == '' && incoming().clientName == '' && incoming().matchMethod == 'nenhum') ||
           (
             incoming().matchStatus == 'arquivado' &&
             isValidId(incoming().caseId) &&
@@ -637,7 +643,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          (incoming().matchStatus == 'pendente' && incoming().caseId == '') ||
+          (incoming().matchStatus == 'pendente' && incoming().caseId == '' && incoming().clientName == '' && incoming().matchMethod == 'nenhum') ||
           (
             incoming().matchStatus == 'arquivado' &&
             isValidId(incoming().caseId) &&

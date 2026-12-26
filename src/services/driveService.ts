@@ -194,6 +194,16 @@ export async function deleteDriveFile(fileId: string): Promise<void> {
   );
 }
 
+export async function downloadDriveFileBlob(fileId: string): Promise<Blob> {
+  const headers = getAuthHeader();
+  const res = await handleDriveResponse(
+    await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
+      headers,
+    }),
+  );
+  return await res.blob();
+}
+
 export function extractDriveFolderId(input: string): string {
   const trimmed = input.trim();
   const match = trimmed.match(/folders\/([a-zA-Z0-9_\-]+)/);

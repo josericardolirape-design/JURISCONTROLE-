@@ -1,7 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
+import { isPlausibleBase64, verifyBearerIdToken } from './_auth.ts';
 
 interface VercelReq {
   method?: string;
+  headers?: Record<string, string | string[] | undefined>;
   body?: unknown;
 }
 
@@ -80,6 +82,7 @@ function getFriendlyApiError(err: unknown): { status: number; message: string } 
 
 export default async function handler(req: VercelReq, res: VercelRes): Promise<void> {
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
 
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -88,6 +91,13 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
   }
 
   try {
+    const authHeader = req.headers?.authorization ?? req.headers?.Authorization;
+    const authCheck = await verifyBearerIdToken(Array.isArray(authHeader) ? authHeader[0] : authHeader);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ error: authCheck.message });
+      return;
+    }
+
     if (!process.env.GEMINI_API_KEY) {
       res.status(500).json({
         error: 'Chave GEMINI_API_KEY não configurada nas variáveis de ambiente da Vercel.',
@@ -97,7 +107,12 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
 
     let parsedBody: { audioBase64?: unknown; mimeType?: unknown } = {};
     if (typeof req.body === 'string') {
-      parsedBody = JSON.parse(req.body) as { audioBase64?: unknown; mimeType?: unknown };
+      try {
+        parsedBody = JSON.parse(req.body) as { audioBase64?: unknown; mimeType?: unknown };
+      } catch {
+        res.status(400).json({ error: 'Corpo da requisição inválido.' });
+        return;
+      }
     } else if (req.body && typeof req.body === 'object') {
       parsedBody = req.body as { audioBase64?: unknown; mimeType?: unknown };
     }
@@ -108,9 +123,9 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
     }
 
     const cleanBase64 = parsedBody.audioBase64.replace(/^data:[^;]+;base64,/i, '').trim();
-    if (!cleanBase64 || cleanBase64.length > MAX_AUDIO_BASE64_LENGTH) {
+    if (!cleanBase64 || cleanBase64.length > MAX_AUDIO_BASE64_LENGTH || !isPlausibleBase64(cleanBase64)) {
       res.status(400).json({
-        error: 'Arquivo de áudio muito grande para transcrição.',
+        error: 'Arquivo de áudio inválido ou muito grande para transcrição.',
       });
       return;
     }

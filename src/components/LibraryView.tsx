@@ -19,7 +19,7 @@ import {
   checkDocumentTargetConflict,
   matchDocumentToCases,
 } from '../lib/documentMatcher';
-import { formatDateBr } from '../lib/legalUtils';
+import { formatDateBr, safeExternalUrl } from '../lib/legalUtils';
 import { formatBytes } from '../services/driveService';
 import type {
   CaseDocument,
@@ -572,9 +572,11 @@ export function LibraryView({
                     </button>
                   )}
 
-                  {doc.driveWebViewLink ? (
+                  {(() => {
+                    const safeDriveLink = safeExternalUrl(doc.driveWebViewLink);
+                    return safeDriveLink ? (
                     <a
-                      href={doc.driveWebViewLink}
+                      href={safeDriveLink}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="btn-soft-3d min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700"
@@ -582,7 +584,9 @@ export function LibraryView({
                       <ExternalLink className="w-3.5 h-3.5" />
                       Pasta no Drive
                     </a>
-                  ) : (
+                    ) : null;
+                  })()}
+                  {!safeExternalUrl(doc.driveWebViewLink) && (
                     <button
                       type="button"
                       disabled={isUploadingDrive}

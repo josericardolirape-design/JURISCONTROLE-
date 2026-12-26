@@ -682,6 +682,7 @@ export function CaseDetailModal({
                 ref={audioPanelRef}
                 caseId={legalCase.id}
                 clientName={legalCase.clientName}
+                clientCpf={legalCase.clientCpf}
                 audios={sortedAudios}
                 isLocked={isLocked}
                 hideTopRecordButton

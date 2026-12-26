@@ -460,7 +460,11 @@ export function exportCasesToCsv(cases: LegalCase[], installments: Installment[]
     'Link do Processo',
   ];
 
-  const escapeCsv = (val: string | number | boolean) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const escapeCsv = (val: string | number | boolean) => {
+    const raw = String(val ?? '');
+    const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
 
   const rows = cases.map((c) => {
     const related = installments.filter((i) => i.caseId === c.id);
@@ -491,7 +495,7 @@ export function exportCasesToCsv(cases: LegalCase[], installments: Installment[]
       pending.toFixed(2).replace('.', ','),
       lawyerTotal.toFixed(2).replace('.', ','),
       colleaguesTotal.toFixed(2).replace('.', ','),
-      c.processUrl,
+      safeExternalUrl(c.processUrl) || '',
     ]
       .map(escapeCsv)
       .join(';');

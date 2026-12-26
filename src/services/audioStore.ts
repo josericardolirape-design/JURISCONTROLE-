@@ -88,3 +88,29 @@ export async function deleteAudioBlobs(ids: string[]): Promise<void> {
     // Ignora falha local de remoção
   }
 }
+
+export async function getExistingAudioIds(ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  if (ids.length === 0) return found;
+  try {
+    const db = await openAudioDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      for (const id of ids) {
+        const req = store.getKey(id);
+        req.onsuccess = () => {
+          if (req.result !== undefined) {
+            found.add(id);
+          }
+        };
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+    db.close();
+  } catch {
+    // Ignora falha ao consultar IndexedDB
+  }
+  return found;
+}
