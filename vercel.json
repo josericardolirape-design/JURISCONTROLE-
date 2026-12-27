@@ -1,4 +1,10 @@
 {
+  "functions": {
+    "api/*.ts": {
+      "maxDuration": 60,
+      "includeFiles": "firebase-applet-config.json"
+    }
+  },
   "rewrites": [
     {
       "source": "/((?!api/|assets/|workbox-|sw\\.js|registerSW\\.js|manifest\\.webmanifest|__/|.*\\.(?:png|svg|ico|jpg|jpeg|webp|js|css|woff2?|json)$).*)",

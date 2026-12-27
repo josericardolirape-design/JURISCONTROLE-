@@ -118,26 +118,31 @@ export async function transcribeAudioBlob(blob: Blob, mimeType?: string): Promis
   const audioBase64 = await blobToBase64(blob);
   const resolvedMime = (mimeType || blob.type || 'audio/webm').split(';')[0].trim().toLowerCase();
 
-  const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
-  if (!idToken) {
-    throw new Error('Faça login novamente para transcrever o áudio.');
-  }
+  const sendRequest = async (forceRefresh: boolean): Promise<Response> => {
+    const idToken = auth.currentUser ? await auth.currentUser.getIdToken(forceRefresh) : '';
+    if (!idToken) {
+      throw new Error('Faça login novamente para transcrever o áudio.');
+    }
+    try {
+      return await fetch('/api/transcribe-audio', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          audioBase64,
+          mimeType: resolvedMime,
+        }),
+      });
+    } catch {
+      throw new Error('Sem conexão com o servidor de transcrição. O áudio foi salvo neste aparelho.');
+    }
+  };
 
-  let response: Response;
-  try {
-    response = await fetch('/api/transcribe-audio', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
-      body: JSON.stringify({
-        audioBase64,
-        mimeType: resolvedMime,
-      }),
-    });
-  } catch {
-    throw new Error('Sem conexão com o servidor de transcrição. O áudio foi salvo neste aparelho.');
+  let response = await sendRequest(false);
+  if (response.status === 401 && auth.currentUser) {
+    response = await sendRequest(true);
   }
 
   if (response.status === 413) {
@@ -146,7 +151,10 @@ export async function transcribeAudioBlob(blob: Blob, mimeType?: string): Promis
 
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
-    throw new Error('Servidor de transcrição indisponível neste endereço. O áudio continua salvo.');
+    if (response.status === 404) {
+      throw new Error('Serviço de transcrição ainda não foi publicado neste endereço (HTTP 404). O áudio continua salvo.');
+    }
+    throw new Error(`Servidor de transcrição indisponível neste endereço (HTTP ${response.status}). O áudio continua salvo.`);
   }
 
   const data = (await response.json()) as { transcript?: unknown; error?: unknown };

@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
-import { isPlausibleBase64, verifyBearerIdToken } from './_auth.ts';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 
 interface VercelReq {
   method?: string;
@@ -15,16 +18,77 @@ interface VercelRes {
 
 const MAX_AUDIO_BASE64_LENGTH = 26 * 1024 * 1024;
 
-// Transcrição de áudio requer v1beta (SDK >= 3.0 usa v1 por padrão).
-const audioAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+function resolveProjectId(): string {
+  const fromEnv = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
+  if (fromEnv) return fromEnv;
+
+  try {
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    const raw = readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(raw) as { projectId?: unknown };
+    if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
+      return parsed.projectId.trim();
+    }
+  } catch {
+    // Segue para fallback abaixo
+  }
+
+  return '';
+}
+
+async function verifyBearerIdToken(
+  authHeader: unknown,
+): Promise<{ ok: true; uid: string } | { ok: false; status: number; message: string }> {
+  if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+    return {
+      ok: false,
+      status: 401,
+      message: 'Faça login no JurisControle para usar este recurso.',
+    };
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token || token.length < 20) {
+    return {
+      ok: false,
+      status: 401,
+      message: 'Sessão inválida. Entre novamente na sua conta Google.',
+    };
+  }
+
+  const projectId = resolveProjectId();
+  if (!projectId) {
+    return {
+      ok: false,
+      status: 500,
+      message: 'Configuração de autenticação do servidor incompleta (FIREBASE_PROJECT_ID).',
+    };
+  }
+
+  try {
+    const app = getApps().length ? getApp() : initializeApp({ projectId });
+    const decoded = await getAuth(app).verifyIdToken(token);
+    if (!decoded.email_verified) {
+      return {
+        ok: false,
+        status: 403,
+        message: 'É necessário ter um e-mail verificado para usar este recurso.',
+      };
+    }
+    return { ok: true, uid: decoded.uid };
+  } catch {
+    return {
+      ok: false,
+      status: 401,
+      message: 'Sua sessão expirou ou é inválida. Entre novamente para continuar.',
+    };
+  }
+}
+
+function isPlausibleBase64(value: string): boolean {
+  if (!value) return false;
+  return /^[A-Za-z0-9+/=\s]+$/.test(value);
+}
 
 const MIME_MAP: Record<string, string> = {
   'audio/webm': 'audio/webm',
@@ -98,7 +162,8 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
       return;
     }
 
-    if (!process.env.GEMINI_API_KEY) {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
       res.status(500).json({
         error: 'Chave GEMINI_API_KEY não configurada nas variáveis de ambiente da Vercel.',
       });
@@ -131,6 +196,18 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
     }
 
     const mimeType = normalizeMimeType(parsedBody.mimeType);
+
+    // Transcrição de áudio requer v1beta (SDK >= 3.0 usa v1 por padrão).
+    // Criado dentro do handler para evitar falha de inicialização se a chave faltar.
+    const audioAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
 
     const interaction = await audioAi.interactions.create({
       model: 'gemini-3.5-transcribe',

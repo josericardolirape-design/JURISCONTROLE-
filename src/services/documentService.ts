@@ -97,27 +97,32 @@ export async function identifyDocumentBlob(
 
   const fileBase64 = await blobToBase64(prepared.blob);
 
-  const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
-  if (!idToken) {
-    throw new Error('Faça login novamente para ler o documento automaticamente.');
-  }
+  const sendRequest = async (forceRefresh: boolean): Promise<Response> => {
+    const idToken = auth.currentUser ? await auth.currentUser.getIdToken(forceRefresh) : '';
+    if (!idToken) {
+      throw new Error('Faça login novamente para ler o documento automaticamente.');
+    }
+    try {
+      return await fetch('/api/identify-document', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          fileBase64,
+          mimeType: prepared.mimeType,
+          fileName: fileName.slice(0, 120),
+        }),
+      });
+    } catch {
+      throw new Error('Sem conexão com o leitor automático. O documento ficou salvo na triagem.');
+    }
+  };
 
-  let response: Response;
-  try {
-    response = await fetch('/api/identify-document', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
-      body: JSON.stringify({
-        fileBase64,
-        mimeType: prepared.mimeType,
-        fileName: fileName.slice(0, 120),
-      }),
-    });
-  } catch {
-    throw new Error('Sem conexão com o leitor automático. O documento ficou salvo na triagem.');
+  let response = await sendRequest(false);
+  if (response.status === 401 && auth.currentUser) {
+    response = await sendRequest(true);
   }
 
   if (response.status === 413) {
@@ -126,7 +131,10 @@ export async function identifyDocumentBlob(
 
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
-    throw new Error('Leitor automático indisponível neste endereço. O arquivo ficou salvo na triagem.');
+    if (response.status === 404) {
+      throw new Error('Leitor automático ainda não foi publicado neste endereço (HTTP 404). O arquivo ficou salvo na triagem.');
+    }
+    throw new Error(`Leitor automático indisponível neste endereço (HTTP ${response.status}). O arquivo ficou salvo na triagem.`);
   }
 
   const data = (await response.json()) as Partial<DocumentIdentificationResult> & { error?: unknown };
