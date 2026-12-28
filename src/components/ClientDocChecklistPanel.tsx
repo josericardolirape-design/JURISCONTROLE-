@@ -279,7 +279,7 @@ export function ClientDocChecklistPanel({
 
                 {!isEditing && matchedDoc && (
                   <p className="pl-6 text-[11px] text-blue-700 flex flex-wrap items-center gap-x-1.5">
-                    <span>Encontrado na Biblioteca:</span>
+                    <span>Encontrado na Biblioteca Dados Clientes:</span>
                     {onPreviewDocument ? (
                       <button
                         type="button"

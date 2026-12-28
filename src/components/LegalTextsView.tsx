@@ -641,7 +641,7 @@ export function LegalTextsView({
             <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
               Envie ou arraste seus PDFs (modelos, teses, cláusulas, súmulas ou julgados). O sistema{' '}
               <strong>lê o conteúdo, nomeia automaticamente</strong>, classifica pela{' '}
-              <strong>área do Direito</strong> e gera um resumo — separado da <strong>Biblioteca</strong> de documentos dos clientes.
+              <strong>área do Direito</strong> e gera um resumo — separado da <strong>Biblioteca Dados Clientes</strong>.
             </p>
           </div>
 

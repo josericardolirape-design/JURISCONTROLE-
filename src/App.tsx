@@ -94,7 +94,7 @@ import type {
 const VIEW_TITLES: Record<AppView, string> = {
   processos: 'Processos',
   clientes: 'Cadastro de Clientes',
-  biblioteca: 'Biblioteca de Documentos',
+  biblioteca: 'Biblioteca Dados Clientes',
   acervo: 'Acervo Jurídico',
   financeiro: 'Financeiro',
   novo: 'Cadastrar Processo',
@@ -1203,8 +1203,8 @@ export default function App() {
     { id: 'clientes', label: 'Cadastro de clientes', mobileLabel: 'Clientes', icon: UserCheck },
     {
       id: 'biblioteca',
-      label: 'Biblioteca',
-      mobileLabel: 'Biblioteca',
+      label: 'Biblioteca Dados Clientes',
+      mobileLabel: 'Bib. Clientes',
       icon: Library,
       badge: pendingDocsCount,
     },
@@ -1235,7 +1235,7 @@ export default function App() {
       {/* Conteúdo da casca principal (oculto durante impressão de dossiê individual) */}
       <div className="app-shell-content flex-1 flex min-w-0">
         {/* Sidebar Desktop limpa em fundo branco */}
-        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white text-slate-700 border-r border-slate-200 no-print">
+        <aside className="hidden lg:flex lg:flex-col lg:w-72 lg:fixed lg:inset-y-0 bg-white text-slate-700 border-r border-slate-200 no-print">
           <div className="h-16 px-6 flex items-center gap-2.5 border-b border-slate-100">
             <Scale className="w-5 h-5 text-blue-700 shrink-0" />
             <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
@@ -1319,7 +1319,7 @@ export default function App() {
         </aside>
 
         {/* Conteúdo principal */}
-        <div className="flex-1 lg:pl-64 flex flex-col min-w-0 bg-white">
+        <div className="flex-1 lg:pl-72 flex flex-col min-w-0 bg-white">
           {/* Top bar limpa (ações ficam dentro de cada departamento) */}
           <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 no-print">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1499,12 +1499,13 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setView(item.id)}
-                className={`min-h-[54px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer relative ${
+                aria-label={item.label}
+                className={`min-h-[54px] flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-medium transition-colors cursor-pointer relative ${
                   active ? 'text-blue-700 font-semibold' : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
                 <Icon className="w-5 h-5" />
-                <span className="truncate max-w-full px-1">{item.mobileLabel}</span>
+                <span className="truncate max-w-full px-0.5">{item.mobileLabel}</span>
                 {typeof item.badge === 'number' && item.badge > 0 && (
                   <span className="absolute top-1.5 right-3 font-mono text-[10px] font-bold text-red-700 tabular-nums">
                     {item.badge}

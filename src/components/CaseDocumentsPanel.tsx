@@ -46,7 +46,7 @@ export function CaseDocumentsPanel({
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
         >
           <Library className="w-3.5 h-3.5" />
-          Adicionar na Biblioteca
+          Adicionar na Biblioteca Dados Clientes
         </button>
       </div>
 
@@ -58,7 +58,7 @@ export function CaseDocumentsPanel({
             onClick={onOpenLibrary}
             className="font-semibold text-blue-700 underline cursor-pointer"
           >
-            Biblioteca
+            Biblioteca Dados Clientes
           </button>{' '}
           para conferir o CPF automaticamente e evitar erro de pasta.
         </div>

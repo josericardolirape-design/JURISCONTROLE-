@@ -620,7 +620,7 @@ export function CaseDetailModal({
                           }}
                           className="no-print font-semibold text-blue-700 underline cursor-pointer"
                         >
-                          Enviar na Biblioteca
+                          Enviar na Biblioteca Dados Clientes
                         </button>
                       </p>
                     ) : (
@@ -730,7 +730,7 @@ export function CaseDetailModal({
                       </span>
                       <span className="font-mono text-slate-600 tabular-nums">
                         {formatDateBr(d.addedDate)}
-                        {d.driveWebViewLink ? ' · Google Drive' : ' · Biblioteca'}
+                        {d.driveWebViewLink ? ' · Google Drive' : ' · Biblioteca Dados Clientes'}
                       </span>
                     </li>
                   ))}
