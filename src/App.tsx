@@ -28,6 +28,8 @@ import {
   auth,
   authorizeGoogleDrive,
   clearInitialAuthError,
+  formatAuthErrorMessage,
+  getAuthErrorCode,
   getDriveAccessToken,
   getInitialAuthError,
   redirectAuthReadyPromise,
@@ -894,16 +896,54 @@ export default function App() {
     }
   }
 
+  function describeDriveFailure(err: unknown): string {
+    const authCode = getAuthErrorCode(err);
+    if (authCode) {
+      return formatAuthErrorMessage(err);
+    }
+    const raw = err instanceof Error ? err.message : String(err ?? '');
+    if (raw === 'DRIVE_AUTH_REQUIRED') {
+      return 'A autorização do Google Drive expirou. Clique em "Conectar Google Drive" e tente novamente.';
+    }
+    if (raw.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(raw) as { error?: { message?: string; status?: string; code?: number } };
+        const apiMsg = parsed.error?.message;
+        if (apiMsg) {
+          if (/api has not been used|disabled/i.test(apiMsg)) {
+            return 'A Google Drive API não está ativada neste projeto do Google Cloud.';
+          }
+          if (/insufficient authentication scopes|insufficient permission/i.test(apiMsg)) {
+            return 'Faltou permissão de acesso ao Google Drive. Clique em "Conectar Google Drive" e aceite a permissão.';
+          }
+          return `Erro do Google Drive: ${apiMsg}`;
+        }
+      } catch {
+        // Ignora parse inválido
+      }
+    }
+    return raw && raw.length <= 220
+      ? `Não foi possível enviar ao Google Drive: ${raw}`
+      : 'Não foi possível enviar o PDF do acervo ao Google Drive.';
+  }
+
   async function uploadLegalTextBlobToDrive(
     textId: string,
     blob: Blob,
     fileName: string,
     area: string,
+    allowAuthPrompt = true,
   ): Promise<boolean> {
     setUploadingDriveTextIds((prev) => (prev.includes(textId) ? prev : [...prev, textId]));
     try {
       if (!getDriveAccessToken()) {
-        await authorizeGoogleDrive();
+        if (!allowAuthPrompt) {
+          setDataError(
+            'Google Drive ainda não conectado neste aparelho. Clique em "Conectar Google Drive" (ou "Salvar no Drive" no PDF) para autorizar.',
+          );
+          return false;
+        }
+        await authorizeGoogleDrive(user?.email ?? undefined);
       }
       const clientFolder = { name: `Acervo Jurídico - ${area}`, cpf: '' };
       let uploaded;
@@ -916,7 +956,13 @@ export default function App() {
         });
       } catch (innerErr) {
         if (innerErr instanceof Error && innerErr.message === 'DRIVE_AUTH_REQUIRED') {
-          await authorizeGoogleDrive();
+          if (!allowAuthPrompt) {
+            setDataError(
+              'A autorização do Google Drive expirou. Clique em "Salvar no Drive" no PDF para reconectar.',
+            );
+            return false;
+          }
+          await authorizeGoogleDrive(user?.email ?? undefined);
           uploaded = await uploadFileToDrive({
             blob,
             filename: fileName,
@@ -940,11 +986,11 @@ export default function App() {
       return true;
     } catch (err) {
       console.error(err);
-      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
+      const code = getAuthErrorCode(err);
       if (code === 'auth/popup-closed-by-user') {
         showToast('Envio ao Drive cancelado.');
       } else {
-        setDataError('Não foi possível enviar o PDF do acervo ao Google Drive.');
+        setDataError(describeDriveFailure(err));
       }
       return false;
     } finally {
@@ -977,6 +1023,7 @@ export default function App() {
           ? err.message
           : 'Não foi possível identificar o conteúdo do PDF automaticamente.';
       showToast(msg);
+      setDataError(msg);
       return null;
     } finally {
       setAnalyzingTextIds((prev) => prev.filter((id) => id !== textId));
@@ -985,6 +1032,22 @@ export default function App() {
 
   async function handleImportLegalTextPdfs(files: File[], autoUploadToDrive: boolean) {
     if (!user) return;
+    // Autoriza o Google Drive imediatamente dentro do gesto do usuário (evita bloqueio de pop-up após a análise)
+    let driveAuthorizedForBatch = Boolean(getDriveAccessToken());
+    if (autoUploadToDrive && !driveAuthorizedForBatch) {
+      try {
+        await authorizeGoogleDrive(user.email ?? undefined);
+        driveAuthorizedForBatch = true;
+      } catch (err) {
+        const code = getAuthErrorCode(err);
+        if (code === 'auth/popup-closed-by-user') {
+          showToast('Google Drive não autorizado. Os PDFs serão salvos apenas no acervo por enquanto.');
+        } else {
+          setDataError(describeDriveFailure(err));
+        }
+      }
+    }
+
     let added = 0;
     for (const file of files) {
       const isPdf =
@@ -1037,8 +1100,8 @@ export default function App() {
 
         void (async () => {
           const detectedArea = await runLegalTextAnalysis(id, file, file.name);
-          if (autoUploadToDrive) {
-            await uploadLegalTextBlobToDrive(id, file, file.name, detectedArea || 'Geral');
+          if (autoUploadToDrive && driveAuthorizedForBatch) {
+            await uploadLegalTextBlobToDrive(id, file, file.name, detectedArea || 'Geral', false);
           }
         })();
       } catch (err) {
@@ -1061,12 +1124,14 @@ export default function App() {
     if (!blob && item.driveFileId) {
       try {
         if (!getDriveAccessToken()) {
-          await authorizeGoogleDrive();
+          await authorizeGoogleDrive(user?.email ?? undefined);
         }
         blob = await downloadDriveFileBlob(item.driveFileId);
         await saveDocumentBlob(item.id, blob);
-      } catch {
-        showToast('Não foi possível baixar o PDF do Drive para reler.');
+      } catch (err) {
+        const msg = describeDriveFailure(err);
+        showToast(msg);
+        setDataError(msg);
         return;
       }
     }
@@ -1078,13 +1143,27 @@ export default function App() {
   }
 
   async function handleUploadLegalTextToDrive(item: LegalText) {
+    // Solicita autorização antes de qualquer leitura assíncrona para evitar bloqueio de pop-up
+    if (!getDriveAccessToken()) {
+      try {
+        await authorizeGoogleDrive(user?.email ?? undefined);
+      } catch (err) {
+        const code = getAuthErrorCode(err);
+        if (code === 'auth/popup-closed-by-user') {
+          showToast('Envio ao Drive cancelado.');
+        } else {
+          setDataError(describeDriveFailure(err));
+        }
+        return;
+      }
+    }
     const blob = await getDocumentBlob(item.id);
     if (!blob) {
       showToast('Cópia local não encontrada neste aparelho para enviar ao Drive.');
       return;
     }
     const safeFileName = item.fileName || `${item.title}.pdf`;
-    await uploadLegalTextBlobToDrive(item.id, blob, safeFileName, item.area);
+    await uploadLegalTextBlobToDrive(item.id, blob, safeFileName, item.area, false);
   }
 
   async function handleDeleteCase(

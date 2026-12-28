@@ -18,6 +18,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {
+  auth,
+  authorizeGoogleDrive,
+  formatAuthErrorMessage,
+  getAuthErrorCode,
+  getDriveAccessToken,
+} from '../lib/firebase';
 import { formatDateBr, safeExternalUrl } from '../lib/legalUtils';
 import { formatBytes } from '../services/driveService';
 import type { LegalTextInput } from '../services/legalStore';
@@ -150,6 +157,8 @@ export function LegalTextsView({
   const [isDragging, setIsDragging] = useState(false);
   const [importing, setImporting] = useState(false);
   const [autoUploadDrive, setAutoUploadDrive] = useState<boolean>(readAutoDrivePref);
+  const [driveConnected, setDriveConnected] = useState<boolean>(() => Boolean(getDriveAccessToken()));
+  const [connectingDrive, setConnectingDrive] = useState(false);
 
   const [previewItem, setPreviewItem] = useState<LegalText | null>(null);
   const [readerItem, setReaderItem] = useState<LegalText | null>(null);
@@ -162,12 +171,35 @@ export function LegalTextsView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  async function handleConnectDrive() {
+    setConnectingDrive(true);
+    try {
+      await authorizeGoogleDrive(auth.currentUser?.email ?? undefined);
+      setDriveConnected(Boolean(getDriveAccessToken()));
+      onNotify('Google Drive conectado para salvar os PDFs do acervo.');
+    } catch (err) {
+      const code = getAuthErrorCode(err);
+      if (code === 'auth/popup-closed-by-user') {
+        onNotify('Autorização do Google Drive cancelada.');
+      } else {
+        onNotify(formatAuthErrorMessage(err));
+      }
+    } finally {
+      setConnectingDrive(false);
+    }
+  }
+
   function toggleAutoDrive(next: boolean) {
     setAutoUploadDrive(next);
     try {
       window.localStorage.setItem(AUTO_DRIVE_KEY, next ? '1' : '0');
     } catch {
       // Ignora bloqueio de localStorage
+    }
+    if (next && !getDriveAccessToken()) {
+      void handleConnectDrive();
+    } else {
+      setDriveConnected(Boolean(getDriveAccessToken()));
     }
   }
 
@@ -181,6 +213,7 @@ export function LegalTextsView({
     try {
       await onImportPdfs(files, autoUploadDrive);
     } finally {
+      setDriveConnected(Boolean(getDriveAccessToken()));
       setImporting(false);
     }
   }
@@ -540,7 +573,11 @@ export function LegalTextsView({
             <button
               type="button"
               disabled={isUploadingDrive}
-              onClick={() => void onUploadToDrive(item)}
+              onClick={() => {
+                void onUploadToDrive(item).finally(() => {
+                  setDriveConnected(Boolean(getDriveAccessToken()));
+                });
+              }}
               className="btn-soft-3d min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
               {isUploadingDrive ? (
@@ -676,17 +713,40 @@ export function LegalTextsView({
           </div>
         </div>
 
-        <label className="mt-4 pt-3 border-t border-slate-200/80 flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={autoUploadDrive}
-            onChange={(e) => toggleAutoDrive(e.target.checked)}
-            className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600 shrink-0"
-          />
-          <span className="leading-relaxed">
-            <strong>Salvar cópia automaticamente no Google Drive</strong> (pasta Acervo Jurídico por área) para abrir os PDFs em qualquer celular ou computador.
-          </span>
-        </label>
+        <div className="mt-4 pt-3 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none min-w-0">
+            <input
+              type="checkbox"
+              checked={autoUploadDrive}
+              onChange={(e) => toggleAutoDrive(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600 shrink-0"
+            />
+            <span className="leading-relaxed">
+              <strong>Salvar cópia automaticamente no Google Drive</strong> (pasta Acervo Jurídico por área) para abrir os PDFs em qualquer celular ou computador.
+            </span>
+          </label>
+
+          {driveConnected ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 whitespace-nowrap shrink-0">
+              <Check className="w-3.5 h-3.5" />
+              Drive conectado
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={connectingDrive}
+              onClick={() => void handleConnectDrive()}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              {connectingDrive ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <CloudUpload className="w-3.5 h-3.5" />
+              )}
+              Conectar Google Drive
+            </button>
+          )}
+        </div>
       </section>
 
       {/* Busca e filtro por categoria */}
