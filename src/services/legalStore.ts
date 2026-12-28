@@ -19,11 +19,14 @@ import {
   getTodayIso,
 } from '../lib/legalUtils';
 import {
+  CAUSE_TYPES,
+  LEGAL_TEXT_CATEGORIES,
   SCHEMA_LIMITS,
   type CaseAudio,
   type CaseDocument,
   type CaseFormDraft,
   type CaseNote,
+  type CauseType,
   type ClientDocChecklistItem,
   type ClientPhone,
   type Colleague,
@@ -34,6 +37,8 @@ import {
   type Installment,
   type InstallmentSplit,
   type LegalCase,
+  type LegalText,
+  type LegalTextCategory,
   type UserPreference,
 } from '../types/legal';
 import { deleteAudioBlobs } from './audioStore';
@@ -136,6 +141,7 @@ export async function fetchAllLegalData(uid: string): Promise<{
   caseNotes: CaseNote[];
   caseAudios: CaseAudio[];
   caseDocuments: CaseDocument[];
+  legalTexts: LegalText[];
   preferences: UserPreference | null;
 }> {
   const casesPath = 'cases';
@@ -144,6 +150,7 @@ export async function fetchAllLegalData(uid: string): Promise<{
   const notesPath = 'caseNotes';
   const audiosPath = 'caseAudios';
   const docsPath = 'caseDocuments';
+  const textsPath = 'legalTexts';
   const userPath = `users/${uid}`;
 
   let cases: LegalCase[] = [];
@@ -152,6 +159,7 @@ export async function fetchAllLegalData(uid: string): Promise<{
   let caseNotes: CaseNote[] = [];
   let caseAudios: CaseAudio[] = [];
   let caseDocuments: CaseDocument[] = [];
+  let legalTexts: LegalText[] = [];
   let preferences: UserPreference | null = null;
 
   try {
@@ -215,6 +223,19 @@ export async function fetchAllLegalData(uid: string): Promise<{
   }
 
   try {
+    const textsQ = query(collection(db, textsPath), where('ownerId', '==', uid), limit(200));
+    const snap = await getDocs(textsQ);
+    legalTexts = snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<LegalText, 'id'>) }))
+      .sort((a, b) => {
+        if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+        return b.addedDate.localeCompare(a.addedDate) || a.title.localeCompare(b.title, 'pt-BR');
+      });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, textsPath);
+  }
+
+  try {
     const prefSnap = await getDoc(doc(db, 'users', uid));
     if (prefSnap.exists()) {
       preferences = prefSnap.data() as UserPreference;
@@ -223,7 +244,16 @@ export async function fetchAllLegalData(uid: string): Promise<{
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 
-  return { cases, installments, colleagues, caseNotes, caseAudios, caseDocuments, preferences };
+  return {
+    cases,
+    installments,
+    colleagues,
+    caseNotes,
+    caseAudios,
+    caseDocuments,
+    legalTexts,
+    preferences,
+  };
 }
 
 export async function createColleague(
@@ -1039,3 +1069,103 @@ export async function deleteAllLegalData(
     handleFirestoreError(error, OperationType.DELETE, 'cases');
   }
 }
+
+export interface LegalTextInput {
+  title: string;
+  area: CauseType;
+  category: LegalTextCategory;
+  content: string;
+  reference: string;
+  tags: string[];
+  externalUrl: string;
+  favorite: boolean;
+}
+
+function sanitizeLegalTextTags(rawTags: string[]): string[] {
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const tag of rawTags) {
+    const trimmed = tag.trim().slice(0, SCHEMA_LIMITS.MAX_LEGAL_TEXT_TAG_LENGTH);
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    clean.push(trimmed);
+    if (clean.length >= SCHEMA_LIMITS.MAX_LEGAL_TEXT_TAGS) break;
+  }
+  return clean;
+}
+
+function sanitizeLegalTextInput(input: LegalTextInput) {
+  const area: CauseType = (CAUSE_TYPES as readonly string[]).includes(input.area)
+    ? input.area
+    : 'Outro';
+  const category: LegalTextCategory = (LEGAL_TEXT_CATEGORIES as readonly string[]).includes(
+    input.category,
+  )
+    ? input.category
+    : 'Outro';
+  const title = sanitizeString(input.title, SCHEMA_LIMITS.MAX_LEGAL_TEXT_TITLE);
+  const content = input.content.trim().slice(0, SCHEMA_LIMITS.MAX_LEGAL_TEXT_CONTENT);
+  const reference = sanitizeString(input.reference || '', SCHEMA_LIMITS.MAX_LEGAL_TEXT_REFERENCE);
+  const tags = sanitizeLegalTextTags(Array.isArray(input.tags) ? input.tags : []);
+  const externalUrl = sanitizeUrl(input.externalUrl || '');
+  const favorite = Boolean(input.favorite);
+  return { title, area, category, content, reference, tags, externalUrl, favorite };
+}
+
+export async function createLegalText(uid: string, input: LegalTextInput): Promise<LegalText> {
+  const id = makeSafeId('txt');
+  const clean = sanitizeLegalTextInput(input);
+  const addedDate = getTodayIso();
+  try {
+    await setDoc(doc(db, 'legalTexts', id), {
+      ownerId: uid,
+      ...clean,
+      addedDate,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id,
+      ownerId: uid,
+      ...clean,
+      addedDate,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `legalTexts/${id}`);
+  }
+}
+
+export async function updateLegalText(textId: string, input: LegalTextInput): Promise<Omit<LegalText, 'id' | 'ownerId' | 'addedDate'>> {
+  const clean = sanitizeLegalTextInput(input);
+  try {
+    await updateDoc(doc(db, 'legalTexts', textId), {
+      ...clean,
+      updatedAt: serverTimestamp(),
+    });
+    return clean;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `legalTexts/${textId}`);
+  }
+}
+
+export async function toggleLegalTextFavorite(textId: string, favorite: boolean): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'legalTexts', textId), {
+      favorite: Boolean(favorite),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `legalTexts/${textId}`);
+  }
+}
+
+export async function deleteLegalText(textId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'legalTexts', textId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `legalTexts/${textId}`);
+  }
+}
+

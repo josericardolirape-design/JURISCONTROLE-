@@ -546,6 +546,108 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LegalText": {
+      "title": "LegalText",
+      "description": "Acervo jurídico privado de modelos, teses, cláusulas, súmulas e textos catalogados por área do Direito (separado dos documentos dos clientes).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160,
+          "description": "Título do texto ou modelo jurídico."
+        },
+        "area": {
+          "type": "string",
+          "enum": [
+            "Cível",
+            "Trabalhista",
+            "Família",
+            "Previdenciário",
+            "Tributário",
+            "Criminal",
+            "Consumidor",
+            "Imobiliário",
+            "Empresarial",
+            "Outro"
+          ],
+          "description": "Área do Direito para catalogação."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Peça / Modelo",
+            "Tese / Fundamentação",
+            "Cláusula",
+            "Jurisprudência",
+            "Legislação / Súmula",
+            "Despacho / Ofício",
+            "Outro"
+          ],
+          "description": "Tipo ou finalidade do texto jurídico."
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50000,
+          "description": "Conteúdo completo do texto jurídico."
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Fonte, súmula, artigo de lei ou referência opcional."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Lista limitada (máx. 8) de palavras-chave curtas (até 40 caracteres cada)."
+        },
+        "externalUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^$|^https?://.+$",
+          "description": "Link externo opcional para legislação, julgado ou arquivo."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Destaca o texto no topo do acervo."
+        },
+        "addedDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "area",
+        "category",
+        "content",
+        "reference",
+        "tags",
+        "externalUrl",
+        "favorite",
+        "addedDate",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -576,6 +678,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserPreference" },
       "description": "Preferências privadas do advogado autenticado."
+    },
+    "/legalTexts/{textId}": {
+      "schema": { "$ref": "#/entities/LegalText" },
+      "description": "Acervo privado de textos jurídicos catalogados por área do Direito, isolados por ownerId."
     }
   }
 }

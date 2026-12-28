@@ -1,8 +1,6 @@
+import { createVerify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { GoogleGenAI } from '@google/genai';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
 
 interface VercelReq {
   method?: string;
@@ -17,23 +15,75 @@ interface VercelRes {
 }
 
 const MAX_AUDIO_BASE64_LENGTH = 26 * 1024 * 1024;
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
+let cachedCerts: Record<string, string> | null = null;
+let cachedCertsExpiresAt = 0;
 
 function resolveProjectId(): string {
   const fromEnv = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
   if (fromEnv) return fromEnv;
 
-  try {
-    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    const raw = readFileSync(configPath, 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: unknown };
-    if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
-      return parsed.projectId.trim();
+  const candidates = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    ...(typeof __dirname !== 'undefined'
+      ? [path.resolve(__dirname, '..', 'firebase-applet-config.json')]
+      : []),
+  ];
+
+  for (const configPath of candidates) {
+    try {
+      const raw = readFileSync(configPath, 'utf8');
+      const parsed = JSON.parse(raw) as { projectId?: unknown };
+      if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
+        return parsed.projectId.trim();
+      }
+    } catch {
+      // Tenta próximo caminho
     }
-  } catch {
-    // Segue para fallback abaixo
   }
 
   return '';
+}
+
+function decodeBase64UrlJson<T>(segment: string): T | null {
+  try {
+    const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    return JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+function decodeBase64UrlBuffer(segment: string): Buffer | null {
+  try {
+    const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    return Buffer.from(padded, 'base64');
+  } catch {
+    return null;
+  }
+}
+
+async function getGooglePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedCerts && now < cachedCertsExpiresAt) {
+    return cachedCerts;
+  }
+
+  const res = await fetch(FIREBASE_CERTS_URL);
+  if (!res.ok) {
+    throw new Error(`CERTS_FETCH_FAILED_${res.status}`);
+  }
+  const certs = (await res.json()) as Record<string, string>;
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const ttlSec = maxAgeMatch ? Math.min(21600, Math.max(300, Number(maxAgeMatch[1]))) : 3600;
+  cachedCerts = certs;
+  cachedCertsExpiresAt = now + ttlSec * 1000;
+  return certs;
 }
 
 async function verifyBearerIdToken(
@@ -48,7 +98,8 @@ async function verifyBearerIdToken(
   }
 
   const token = authHeader.slice('Bearer '.length).trim();
-  if (!token || token.length < 20) {
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
     return {
       ok: false,
       status: 401,
@@ -65,17 +116,61 @@ async function verifyBearerIdToken(
     };
   }
 
+  const header = decodeBase64UrlJson<{ alg?: unknown; kid?: unknown }>(parts[0]);
+  const payload = decodeBase64UrlJson<{
+    exp?: unknown;
+    iat?: unknown;
+    auth_time?: unknown;
+    aud?: unknown;
+    iss?: unknown;
+    sub?: unknown;
+    email_verified?: unknown;
+  }>(parts[1]);
+  const signature = decodeBase64UrlBuffer(parts[2]);
+
+  if (!header || !payload || !signature || header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    return {
+      ok: false,
+      status: 401,
+      message: 'Sessão inválida. Entre novamente na sua conta Google.',
+    };
+  }
+
+  let certPem: string | undefined;
   try {
-    const app = getApps().length ? getApp() : initializeApp({ projectId });
-    const decoded = await getAuth(app).verifyIdToken(token);
-    if (!decoded.email_verified) {
+    let certs = await getGooglePublicCerts(false);
+    certPem = certs[header.kid];
+    if (!certPem) {
+      certs = await getGooglePublicCerts(true);
+      certPem = certs[header.kid];
+    }
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      message: 'Não foi possível validar sua sessão agora. Tente novamente em instantes.',
+    };
+  }
+
+  if (!certPem) {
+    return {
+      ok: false,
+      status: 401,
+      message: 'Sua sessão expirou ou é inválida. Entre novamente para continuar.',
+    };
+  }
+
+  try {
+    const verifier = createVerify('RSA-SHA256');
+    verifier.update(`${parts[0]}.${parts[1]}`);
+    verifier.end();
+    if (!verifier.verify(certPem, signature)) {
       return {
         ok: false,
-        status: 403,
-        message: 'É necessário ter um e-mail verificado para usar este recurso.',
+        status: 401,
+        message: 'Sua sessão expirou ou é inválida. Entre novamente para continuar.',
       };
     }
-    return { ok: true, uid: decoded.uid };
   } catch {
     return {
       ok: false,
@@ -83,6 +178,37 @@ async function verifyBearerIdToken(
       message: 'Sua sessão expirou ou é inválida. Entre novamente para continuar.',
     };
   }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec ||
+    typeof payload.iat !== 'number' ||
+    payload.iat > nowSec + 300 ||
+    typeof payload.auth_time !== 'number' ||
+    payload.auth_time > nowSec + 300 ||
+    payload.aud !== projectId ||
+    payload.iss !== `https://securetoken.google.com/${projectId}` ||
+    typeof payload.sub !== 'string' ||
+    payload.sub.length === 0 ||
+    payload.sub.length > 128
+  ) {
+    return {
+      ok: false,
+      status: 401,
+      message: 'Sua sessão expirou ou é inválida. Entre novamente para continuar.',
+    };
+  }
+
+  if (payload.email_verified !== true) {
+    return {
+      ok: false,
+      status: 403,
+      message: 'É necessário ter um e-mail verificado para usar este recurso.',
+    };
+  }
+
+  return { ok: true, uid: payload.sub };
 }
 
 function isPlausibleBase64(value: string): boolean {
@@ -197,8 +323,10 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
 
     const mimeType = normalizeMimeType(parsedBody.mimeType);
 
+    // Import dinâmico evita FUNCTION_INVOCATION_FAILED caso o ambiente tenha restrição de módulo.
+    const { GoogleGenAI } = await import('@google/genai');
+
     // Transcrição de áudio requer v1beta (SDK >= 3.0 usa v1 por padrão).
-    // Criado dentro do handler para evitar falha de inicialização se a chave faltar.
     const audioAi = new GoogleGenAI({
       apiKey,
       apiVersion: 'v1beta',

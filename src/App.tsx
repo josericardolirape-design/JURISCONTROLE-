@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
+  BookOpen,
   FolderOpen,
   Library,
   LogOut,
@@ -18,6 +19,7 @@ import { ColleaguesModal } from './components/ColleaguesManager';
 import { DocumentScannerModal } from './components/DocumentScannerModal';
 import { DueDateAlertModal } from './components/DueDateAlertModal';
 import { FinanceView } from './components/FinanceView';
+import { LegalTextsView } from './components/LegalTextsView';
 import { LibraryView } from './components/LibraryView';
 import { LoginView } from './components/LoginView';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -43,15 +45,18 @@ import {
   createCaseNote,
   createCaseWithInstallments,
   createColleague,
+  createLegalText,
   deleteAllLegalData,
   deleteCaseAudioMeta,
   deleteCaseDocumentMeta,
   deleteCaseNote,
   deleteCaseWithInstallments,
   deleteColleague,
+  deleteLegalText,
   fetchAllLegalData,
   saveUserPreferences,
   toggleInstallmentPaid,
+  toggleLegalTextFavorite,
   updateCaseAudioDriveLink,
   updateCaseAudioTitle,
   updateCaseDetails,
@@ -62,6 +67,8 @@ import {
   updateCaseNotesText,
   updateColleague,
   updateInstallmentFields,
+  updateLegalText,
+  type LegalTextInput,
 } from './services/legalStore';
 import type {
   AppView,
@@ -77,6 +84,7 @@ import type {
   Installment,
   InstallmentSplit,
   LegalCase,
+  LegalText,
   UserPreference,
 } from './types/legal';
 
@@ -84,6 +92,7 @@ const VIEW_TITLES: Record<AppView, string> = {
   processos: 'Processos',
   clientes: 'Cadastro de Clientes',
   biblioteca: 'Biblioteca de Documentos',
+  acervo: 'Acervo Jurídico',
   financeiro: 'Financeiro',
   novo: 'Cadastrar Processo',
   config: 'Configurações',
@@ -104,6 +113,7 @@ export default function App() {
   const [caseNotes, setCaseNotes] = useState<CaseNote[]>([]);
   const [caseAudios, setCaseAudios] = useState<CaseAudio[]>([]);
   const [caseDocuments, setCaseDocuments] = useState<CaseDocument[]>([]);
+  const [legalTexts, setLegalTexts] = useState<LegalText[]>([]);
   const [analyzingDocIds, setAnalyzingDocIds] = useState<string[]>([]);
   const [uploadingDriveDocIds, setUploadingDriveDocIds] = useState<string[]>([]);
   const [preferences, setPreferences] = useState<UserPreference | null>(null);
@@ -187,6 +197,7 @@ export default function App() {
       setCaseNotes(result.caseNotes);
       setCaseAudios(result.caseAudios);
       setCaseDocuments(result.caseDocuments);
+      setLegalTexts(result.legalTexts);
       setPreferences(result.preferences);
       setDataLoadedOnce(true);
     } catch (err) {
@@ -206,6 +217,7 @@ export default function App() {
       setCaseNotes([]);
       setCaseAudios([]);
       setCaseDocuments([]);
+      setLegalTexts([]);
       setAnalyzingDocIds([]);
       setUploadingDriveDocIds([]);
       setPreferences(null);
@@ -805,6 +817,76 @@ export default function App() {
     }
   }
 
+  async function handleCreateLegalText(input: LegalTextInput): Promise<LegalText> {
+    if (!user) throw new Error('Sessão expirada');
+    try {
+      const created = await createLegalText(user.uid, input);
+      setLegalTexts((prev) =>
+        [created, ...prev].sort((a, b) => {
+          if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+          return b.addedDate.localeCompare(a.addedDate) || a.title.localeCompare(b.title, 'pt-BR');
+        }),
+      );
+      showToast('Texto salvo no acervo.');
+      return created;
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível salvar o texto jurídico.');
+      throw err;
+    }
+  }
+
+  async function handleUpdateLegalText(textId: string, input: LegalTextInput) {
+    if (!user) return;
+    try {
+      const updated = await updateLegalText(textId, input);
+      setLegalTexts((prev) =>
+        prev
+          .map((t) => (t.id === textId ? { ...t, ...updated } : t))
+          .sort((a, b) => {
+            if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+            return b.addedDate.localeCompare(a.addedDate) || a.title.localeCompare(b.title, 'pt-BR');
+          }),
+      );
+      showToast('Texto jurídico atualizado.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível atualizar o texto jurídico.');
+      throw err;
+    }
+  }
+
+  async function handleToggleLegalTextFavorite(textId: string, nextFavorite: boolean) {
+    if (!user) return;
+    try {
+      await toggleLegalTextFavorite(textId, nextFavorite);
+      setLegalTexts((prev) =>
+        prev
+          .map((t) => (t.id === textId ? { ...t, favorite: nextFavorite } : t))
+          .sort((a, b) => {
+            if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+            return b.addedDate.localeCompare(a.addedDate) || a.title.localeCompare(b.title, 'pt-BR');
+          }),
+      );
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível atualizar os favoritos do acervo.');
+      throw err;
+    }
+  }
+
+  async function handleDeleteLegalText(textId: string) {
+    if (!user) return;
+    try {
+      await deleteLegalText(textId);
+      setLegalTexts((prev) => prev.filter((t) => t.id !== textId));
+      showToast('Texto removido do acervo.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível remover o texto do acervo.');
+    }
+  }
+
   async function handleDeleteCase(
     legalCase: LegalCase,
     relatedInstallments: Installment[],
@@ -925,6 +1007,12 @@ export default function App() {
       mobileLabel: 'Biblioteca',
       icon: Library,
       badge: pendingDocsCount,
+    },
+    {
+      id: 'acervo',
+      label: 'Acervo jurídico',
+      mobileLabel: 'Acervo',
+      icon: BookOpen,
     },
     {
       id: 'financeiro',
@@ -1133,6 +1221,17 @@ export default function App() {
                 />
               )}
 
+              {view === 'acervo' && (
+                <LegalTextsView
+                  texts={legalTexts}
+                  onCreate={handleCreateLegalText}
+                  onUpdate={handleUpdateLegalText}
+                  onToggleFavorite={handleToggleLegalTextFavorite}
+                  onDelete={handleDeleteLegalText}
+                  onNotify={showToast}
+                />
+              )}
+
               {view === 'financeiro' && (
                 <FinanceView
                   cases={cases}
@@ -1182,10 +1281,10 @@ export default function App() {
         </main>
         </div>
 
-        {/* Bottom Navigation Bar (Mobile) — 4 departamentos */}
+        {/* Bottom Navigation Bar (Mobile) — 5 departamentos */}
         <nav
           aria-label="Navegação principal"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-4 safe-bottom no-print"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-5 safe-bottom no-print"
         >
           {navItems.map((item) => {
             const Icon = item.icon;

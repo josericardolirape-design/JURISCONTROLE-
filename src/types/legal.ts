@@ -68,6 +68,12 @@ export const SCHEMA_LIMITS = {
   MAX_CHECKLIST_LABEL: 100,
   MIN_ALERT_DAYS: 1,
   MAX_ALERT_DAYS: 60,
+  MIN_LEGAL_TEXT_TITLE: 2,
+  MAX_LEGAL_TEXT_TITLE: 160,
+  MAX_LEGAL_TEXT_CONTENT: 50000,
+  MAX_LEGAL_TEXT_REFERENCE: 300,
+  MAX_LEGAL_TEXT_TAGS: 8,
+  MAX_LEGAL_TEXT_TAG_LENGTH: 40,
 } as const;
 
 export interface Colleague {
@@ -204,9 +210,44 @@ export interface CaseDocument {
   updatedAt?: unknown;
 }
 
+export const LEGAL_TEXT_CATEGORIES = [
+  'Peça / Modelo',
+  'Tese / Fundamentação',
+  'Cláusula',
+  'Jurisprudência',
+  'Legislação / Súmula',
+  'Despacho / Ofício',
+  'Outro',
+] as const;
+
+export type LegalTextCategory = (typeof LEGAL_TEXT_CATEGORIES)[number];
+
+export interface LegalText {
+  id: string;
+  ownerId: string;
+  title: string;
+  area: CauseType;
+  category: LegalTextCategory;
+  content: string;
+  reference: string;
+  tags: string[];
+  externalUrl: string;
+  favorite: boolean;
+  addedDate: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type AlertLevel = 'vencida' | 'hoje' | 'proxima' | 'a_vencer' | 'paga';
 
-export type AppView = 'processos' | 'clientes' | 'biblioteca' | 'financeiro' | 'novo' | 'config';
+export type AppView =
+  | 'processos'
+  | 'clientes'
+  | 'biblioteca'
+  | 'acervo'
+  | 'financeiro'
+  | 'novo'
+  | 'config';
 
 export type CaseDetailMode = 'processo' | 'financeiro';
 
