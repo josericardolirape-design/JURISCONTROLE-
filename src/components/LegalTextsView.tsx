@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -161,7 +161,23 @@ export function LegalTextsView({
   const [connectingDrive, setConnectingDrive] = useState(false);
 
   const [previewItem, setPreviewItem] = useState<LegalText | null>(null);
-  const [readerItem, setReaderItem] = useState<LegalText | null>(null);
+  const [readerItemId, setReaderItemId] = useState<string | null>(null);
+  const readerItem = useMemo(
+    () => (readerItemId ? texts.find((t) => t.id === readerItemId) ?? null : null),
+    [readerItemId, texts],
+  );
+  const setReaderItem = (item: LegalText | null) => setReaderItemId(item ? item.id : null);
+
+  useEffect(() => {
+    if (!readerItemId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setReaderItemId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [readerItemId]);
   const [formOpen, setFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<LegalText | null>(null);
   const [formState, setFormState] = useState<TextFormState>(() => makeEmptyForm('Cível'));
@@ -328,9 +344,6 @@ export function LegalTextsView({
     setBusyId(item.id);
     try {
       await onToggleFavorite(item.id, !item.favorite);
-      setReaderItem((curr) =>
-        curr && curr.id === item.id ? { ...curr, favorite: !item.favorite } : curr,
-      );
     } finally {
       setBusyId(null);
     }
@@ -341,7 +354,7 @@ export function LegalTextsView({
     try {
       await onDelete(textId);
       setConfirmDeleteId(null);
-      setReaderItem((curr) => (curr && curr.id === textId ? null : curr));
+      setReaderItemId((curr) => (curr === textId ? null : curr));
       setPreviewItem((curr) => (curr && curr.id === textId ? null : curr));
     } finally {
       setBusyId(null);
@@ -993,9 +1006,32 @@ export function LegalTextsView({
                 </div>
               )}
 
-              <div className="text-[15px] text-slate-800 leading-7 whitespace-pre-wrap break-words font-sans max-w-[75ch]">
-                {readerItem.content}
-              </div>
+              {analyzingIds.includes(readerItem.id) ? (
+                <div className="rounded-xl bg-blue-50 border border-blue-200 px-4 py-3 text-xs text-blue-900 flex items-center gap-2.5">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-700 shrink-0" />
+                  <span>
+                    Lendo e identificando o PDF automaticamente... Assim que terminar, o título, a área e o resumo aparecem aqui.
+                  </span>
+                </div>
+              ) : readerItem.fileName && readerItem.content.trim() === 'Aguardando leitura automática do PDF...' ? (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3.5 text-xs text-amber-950 space-y-2.5">
+                  <p className="leading-relaxed">
+                    A leitura automática deste PDF ainda não foi concluída. Você pode tentar identificar novamente agora ou abrir o PDF original.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void onReanalyze(readerItem)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Identificar agora
+                  </button>
+                </div>
+              ) : (
+                <div className="text-[15px] text-slate-800 leading-7 whitespace-pre-wrap break-words font-sans max-w-[75ch]">
+                  {readerItem.content}
+                </div>
+              )}
 
               {readerItem.tags.length > 0 && (
                 <p className="pt-3 border-t border-slate-100 text-xs text-slate-500">
@@ -1024,18 +1060,34 @@ export function LegalTextsView({
               </button>
 
               {readerItem.fileName && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = readerItem;
-                    setReaderItem(null);
-                    setPreviewItem(target);
-                  }}
-                  className="btn-soft-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Eye className="w-3.5 h-3.5 text-blue-700" />
-                  Abrir PDF
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = readerItem;
+                      setReaderItem(null);
+                      setPreviewItem(target);
+                    }}
+                    className="btn-soft-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-blue-700" />
+                    Abrir PDF
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={analyzingIds.includes(readerItem.id)}
+                    onClick={() => void onReanalyze(readerItem)}
+                    className="btn-soft-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                  >
+                    {analyzingIds.includes(readerItem.id) ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5 text-slate-600" />
+                    )}
+                    {analyzingIds.includes(readerItem.id) ? 'Identificando...' : 'Identificar'}
+                  </button>
+                </>
               )}
 
               {readerItem.reference && (

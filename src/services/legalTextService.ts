@@ -52,6 +52,8 @@ export async function analyzeLegalTextPdf(
     if (!idToken) {
       throw new Error('Faça login novamente para analisar o PDF automaticamente.');
     }
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 45000);
     try {
       return await fetch('/api/analyze-legal-text', {
         method: 'POST',
@@ -64,9 +66,15 @@ export async function analyzeLegalTextPdf(
           mimeType: 'application/pdf',
           fileName: fileName.slice(0, 120),
         }),
+        signal: controller.signal,
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new Error('A leitura automática demorou demais. Clique em "Identificar" para tentar novamente.');
+      }
       throw new Error('Sem conexão com o leitor automático. O PDF continua salvo no acervo.');
+    } finally {
+      window.clearTimeout(timeoutId);
     }
   };
 
