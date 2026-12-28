@@ -625,6 +625,32 @@
           "maxLength": 10,
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
+        "fileName": {
+          "type": "string",
+          "maxLength": 180,
+          "description": "Nome original do arquivo PDF enviado."
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Resumo curto identificado automaticamente sobre o conteúdo do PDF."
+        },
+        "driveFileId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "driveWebViewLink": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^$|^https?://.+$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

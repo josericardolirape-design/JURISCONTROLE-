@@ -472,6 +472,12 @@ service cloud.firestore {
         'externalUrl',
         'favorite',
         'addedDate',
+        'fileName',
+        'mimeType',
+        'sizeBytes',
+        'summary',
+        'driveFileId',
+        'driveWebViewLink',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -486,6 +492,12 @@ service cloud.firestore {
       isValidProcessUrl(data.externalUrl) &&
       data.favorite is bool &&
       isValidStrictDateString(data.addedDate) &&
+      (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 180)) &&
+      (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 80)) &&
+      (!('sizeBytes' in data) || (data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 200000000)) &&
+      (!('summary' in data) || (data.summary is string && data.summary.size() <= 400)) &&
+      (!('driveFileId' in data) || isValidOptionalDriveId(data.driveFileId)) &&
+      (!('driveWebViewLink' in data) || isValidProcessUrl(data.driveWebViewLink)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -831,8 +843,24 @@ service cloud.firestore {
             'content',
             'reference',
             'tags',
+            'summary',
             'externalUrl',
             'favorite',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'area',
+            'category',
+            'content',
+            'reference',
+            'tags',
+            'summary',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'driveFileId',
+            'driveWebViewLink',
             'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly([

@@ -36,7 +36,8 @@ import { matchDocumentToCases } from './lib/documentMatcher';
 import { classifyAlert, getTodayIso } from './lib/legalUtils';
 import { getDocumentBlob, saveDocumentBlob } from './services/docStore';
 import { identifyDocumentBlob } from './services/documentService';
-import { uploadFileToDrive } from './services/driveService';
+import { downloadDriveFileBlob, uploadFileToDrive } from './services/driveService';
+import { analyzeLegalTextPdf } from './services/legalTextService';
 import {
   applyColleagueSplitToInstallments,
   assignCaseDocument,
@@ -68,6 +69,8 @@ import {
   updateColleague,
   updateInstallmentFields,
   updateLegalText,
+  updateLegalTextAnalysis,
+  updateLegalTextDriveLink,
   type LegalTextInput,
 } from './services/legalStore';
 import type {
@@ -116,6 +119,8 @@ export default function App() {
   const [legalTexts, setLegalTexts] = useState<LegalText[]>([]);
   const [analyzingDocIds, setAnalyzingDocIds] = useState<string[]>([]);
   const [uploadingDriveDocIds, setUploadingDriveDocIds] = useState<string[]>([]);
+  const [analyzingTextIds, setAnalyzingTextIds] = useState<string[]>([]);
+  const [uploadingDriveTextIds, setUploadingDriveTextIds] = useState<string[]>([]);
   const [preferences, setPreferences] = useState<UserPreference | null>(null);
 
   const [loadingData, setLoadingData] = useState(false);
@@ -220,6 +225,8 @@ export default function App() {
       setLegalTexts([]);
       setAnalyzingDocIds([]);
       setUploadingDriveDocIds([]);
+      setAnalyzingTextIds([]);
+      setUploadingDriveTextIds([]);
       setPreferences(null);
       setSelectedCaseId(null);
       setSelectedCaseMode('processo');
@@ -887,6 +894,199 @@ export default function App() {
     }
   }
 
+  async function uploadLegalTextBlobToDrive(
+    textId: string,
+    blob: Blob,
+    fileName: string,
+    area: string,
+  ): Promise<boolean> {
+    setUploadingDriveTextIds((prev) => (prev.includes(textId) ? prev : [...prev, textId]));
+    try {
+      if (!getDriveAccessToken()) {
+        await authorizeGoogleDrive();
+      }
+      const clientFolder = { name: `Acervo Jurídico - ${area}`, cpf: '' };
+      let uploaded;
+      try {
+        uploaded = await uploadFileToDrive({
+          blob,
+          filename: fileName,
+          mimeType: 'application/pdf',
+          clientFolder,
+        });
+      } catch (innerErr) {
+        if (innerErr instanceof Error && innerErr.message === 'DRIVE_AUTH_REQUIRED') {
+          await authorizeGoogleDrive();
+          uploaded = await uploadFileToDrive({
+            blob,
+            filename: fileName,
+            mimeType: 'application/pdf',
+            clientFolder,
+          });
+        } else {
+          throw innerErr;
+        }
+      }
+      const webLink = uploaded.webViewLink || '';
+      await updateLegalTextDriveLink(textId, uploaded.id, webLink);
+      setLegalTexts((prev) =>
+        prev.map((t) =>
+          t.id === textId
+            ? { ...t, driveFileId: uploaded.id, driveWebViewLink: webLink }
+            : t,
+        ),
+      );
+      showToast('PDF salvo no Google Drive (Acervo Jurídico).');
+      return true;
+    } catch (err) {
+      console.error(err);
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
+      if (code === 'auth/popup-closed-by-user') {
+        showToast('Envio ao Drive cancelado.');
+      } else {
+        setDataError('Não foi possível enviar o PDF do acervo ao Google Drive.');
+      }
+      return false;
+    } finally {
+      setUploadingDriveTextIds((prev) => prev.filter((id) => id !== textId));
+    }
+  }
+
+  async function runLegalTextAnalysis(
+    textId: string,
+    blob: Blob,
+    fileName: string,
+  ): Promise<string | null> {
+    setAnalyzingTextIds((prev) => (prev.includes(textId) ? prev : [...prev, textId]));
+    try {
+      const analysis = await analyzeLegalTextPdf(blob, fileName);
+      const saved = await updateLegalTextAnalysis(textId, analysis);
+      setLegalTexts((prev) =>
+        prev
+          .map((t) => (t.id === textId ? { ...t, ...saved } : t))
+          .sort((a, b) => {
+            if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+            return b.addedDate.localeCompare(a.addedDate) || a.title.localeCompare(b.title, 'pt-BR');
+          }),
+      );
+      showToast(`Catalogado em ${saved.area}: ${saved.title}`);
+      return saved.area;
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível identificar o conteúdo do PDF automaticamente.';
+      showToast(msg);
+      return null;
+    } finally {
+      setAnalyzingTextIds((prev) => prev.filter((id) => id !== textId));
+    }
+  }
+
+  async function handleImportLegalTextPdfs(files: File[], autoUploadToDrive: boolean) {
+    if (!user) return;
+    let added = 0;
+    for (const file of files) {
+      const isPdf =
+        (file.type || '').toLowerCase() === 'application/pdf' ||
+        file.name.toLowerCase().endsWith('.pdf');
+      if (!isPdf) {
+        showToast(`"${file.name}" ignorado — envie arquivos em PDF.`);
+        continue;
+      }
+
+      const rand =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+          : Math.random().toString(36).slice(2, 10);
+      const id = `txt_${Date.now()}_${rand}`.slice(0, 128);
+      const cleanInitialTitle =
+        file.name
+          .replace(/\.pdf$/i, '')
+          .replace(/[_-]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 160) || 'PDF jurídico';
+
+      try {
+        await saveDocumentBlob(id, file);
+        const created = await createLegalText(user.uid, {
+          id,
+          title: cleanInitialTitle.length >= 2 ? cleanInitialTitle : 'PDF jurídico',
+          area: 'Outro',
+          category: 'Outro',
+          content: 'Aguardando leitura automática do PDF...',
+          summary: '',
+          reference: '',
+          tags: [],
+          externalUrl: '',
+          favorite: false,
+          fileName: file.name,
+          mimeType: 'application/pdf',
+          sizeBytes: file.size,
+          driveFileId: '',
+          driveWebViewLink: '',
+        });
+        setLegalTexts((prev) =>
+          [created, ...prev].sort((a, b) => {
+            if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+            return b.addedDate.localeCompare(a.addedDate) || a.title.localeCompare(b.title, 'pt-BR');
+          }),
+        );
+        added += 1;
+
+        void (async () => {
+          const detectedArea = await runLegalTextAnalysis(id, file, file.name);
+          if (autoUploadToDrive) {
+            await uploadLegalTextBlobToDrive(id, file, file.name, detectedArea || 'Geral');
+          }
+        })();
+      } catch (err) {
+        console.error(err);
+        setDataError(`Não foi possível adicionar "${file.name}" ao acervo.`);
+      }
+    }
+
+    if (added > 0) {
+      showToast(
+        added === 1
+          ? 'PDF enviado. Identificando assunto, área e nomeando...'
+          : `${added} PDFs enviados. Identificando e nomeando automaticamente...`,
+      );
+    }
+  }
+
+  async function handleReanalyzeLegalText(item: LegalText) {
+    let blob = await getDocumentBlob(item.id);
+    if (!blob && item.driveFileId) {
+      try {
+        if (!getDriveAccessToken()) {
+          await authorizeGoogleDrive();
+        }
+        blob = await downloadDriveFileBlob(item.driveFileId);
+        await saveDocumentBlob(item.id, blob);
+      } catch {
+        showToast('Não foi possível baixar o PDF do Drive para reler.');
+        return;
+      }
+    }
+    if (!blob) {
+      showToast('Cópia local não encontrada neste aparelho. Salve o PDF no Drive para acessar em qualquer lugar.');
+      return;
+    }
+    await runLegalTextAnalysis(item.id, blob, item.fileName || `${item.title}.pdf`);
+  }
+
+  async function handleUploadLegalTextToDrive(item: LegalText) {
+    const blob = await getDocumentBlob(item.id);
+    if (!blob) {
+      showToast('Cópia local não encontrada neste aparelho para enviar ao Drive.');
+      return;
+    }
+    const safeFileName = item.fileName || `${item.title}.pdf`;
+    await uploadLegalTextBlobToDrive(item.id, blob, safeFileName, item.area);
+  }
+
   async function handleDeleteCase(
     legalCase: LegalCase,
     relatedInstallments: Installment[],
@@ -1224,6 +1424,11 @@ export default function App() {
               {view === 'acervo' && (
                 <LegalTextsView
                   texts={legalTexts}
+                  analyzingIds={analyzingTextIds}
+                  uploadingDriveIds={uploadingDriveTextIds}
+                  onImportPdfs={handleImportLegalTextPdfs}
+                  onReanalyze={handleReanalyzeLegalText}
+                  onUploadToDrive={handleUploadLegalTextToDrive}
                   onCreate={handleCreateLegalText}
                   onUpdate={handleUpdateLegalText}
                   onToggleFavorite={handleToggleLegalTextFavorite}

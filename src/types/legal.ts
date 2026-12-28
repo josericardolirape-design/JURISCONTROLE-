@@ -72,6 +72,7 @@ export const SCHEMA_LIMITS = {
   MAX_LEGAL_TEXT_TITLE: 160,
   MAX_LEGAL_TEXT_CONTENT: 50000,
   MAX_LEGAL_TEXT_REFERENCE: 300,
+  MAX_LEGAL_TEXT_SUMMARY: 400,
   MAX_LEGAL_TEXT_TAGS: 8,
   MAX_LEGAL_TEXT_TAG_LENGTH: 40,
 } as const;
@@ -234,6 +235,12 @@ export interface LegalText {
   externalUrl: string;
   favorite: boolean;
   addedDate: string;
+  fileName?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  summary?: string;
+  driveFileId?: string;
+  driveWebViewLink?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

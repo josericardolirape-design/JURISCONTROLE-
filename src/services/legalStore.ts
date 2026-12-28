@@ -1071,6 +1071,7 @@ export async function deleteAllLegalData(
 }
 
 export interface LegalTextInput {
+  id?: string;
   title: string;
   area: CauseType;
   category: LegalTextCategory;
@@ -1079,6 +1080,12 @@ export interface LegalTextInput {
   tags: string[];
   externalUrl: string;
   favorite: boolean;
+  fileName?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  summary?: string;
+  driveFileId?: string;
+  driveWebViewLink?: string;
 }
 
 function sanitizeLegalTextTags(rawTags: string[]): string[] {
@@ -1105,39 +1112,68 @@ function sanitizeLegalTextInput(input: LegalTextInput) {
   )
     ? input.category
     : 'Outro';
-  const title = sanitizeString(input.title, SCHEMA_LIMITS.MAX_LEGAL_TEXT_TITLE);
-  const content = input.content.trim().slice(0, SCHEMA_LIMITS.MAX_LEGAL_TEXT_CONTENT);
+  const rawTitle = sanitizeString(input.title, SCHEMA_LIMITS.MAX_LEGAL_TEXT_TITLE);
+  const title = rawTitle.length >= SCHEMA_LIMITS.MIN_LEGAL_TEXT_TITLE ? rawTitle : 'Texto jurídico';
+  const rawContent = input.content.trim().slice(0, SCHEMA_LIMITS.MAX_LEGAL_TEXT_CONTENT);
+  const content = rawContent || title;
   const reference = sanitizeString(input.reference || '', SCHEMA_LIMITS.MAX_LEGAL_TEXT_REFERENCE);
   const tags = sanitizeLegalTextTags(Array.isArray(input.tags) ? input.tags : []);
   const externalUrl = sanitizeUrl(input.externalUrl || '');
   const favorite = Boolean(input.favorite);
-  return { title, area, category, content, reference, tags, externalUrl, favorite };
+  const summary = sanitizeString(input.summary || '', SCHEMA_LIMITS.MAX_LEGAL_TEXT_SUMMARY);
+  return { title, area, category, content, reference, tags, summary, externalUrl, favorite };
 }
 
 export async function createLegalText(uid: string, input: LegalTextInput): Promise<LegalText> {
-  const id = makeSafeId('txt');
+  const id = input.id && SCHEMA_LIMITS.ID_PATTERN.test(input.id) ? input.id : makeSafeId('txt');
   const clean = sanitizeLegalTextInput(input);
   const addedDate = getTodayIso();
+
+  const payload: Record<string, unknown> = {
+    ownerId: uid,
+    ...clean,
+    addedDate,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const result: LegalText = {
+    id,
+    ownerId: uid,
+    ...clean,
+    addedDate,
+  };
+
+  if (typeof input.fileName === 'string' && input.fileName.trim()) {
+    const fileName = sanitizeString(input.fileName, SCHEMA_LIMITS.MAX_DOC_FILENAME);
+    const mimeType = sanitizeString(input.mimeType || 'application/pdf', 80);
+    const sizeBytes = Math.max(0, Math.min(200000000, Math.round(input.sizeBytes || 0)));
+    const driveFileId = sanitizeString(input.driveFileId || '', 128);
+    const driveWebViewLink = sanitizeUrl(input.driveWebViewLink || '');
+    payload.fileName = fileName;
+    payload.mimeType = mimeType;
+    payload.sizeBytes = sizeBytes;
+    payload.driveFileId = driveFileId;
+    payload.driveWebViewLink = driveWebViewLink;
+    result.fileName = fileName;
+    result.mimeType = mimeType;
+    result.sizeBytes = sizeBytes;
+    result.driveFileId = driveFileId;
+    result.driveWebViewLink = driveWebViewLink;
+  }
+
   try {
-    await setDoc(doc(db, 'legalTexts', id), {
-      ownerId: uid,
-      ...clean,
-      addedDate,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return {
-      id,
-      ownerId: uid,
-      ...clean,
-      addedDate,
-    };
+    await setDoc(doc(db, 'legalTexts', id), payload);
+    return result;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `legalTexts/${id}`);
   }
 }
 
-export async function updateLegalText(textId: string, input: LegalTextInput): Promise<Omit<LegalText, 'id' | 'ownerId' | 'addedDate'>> {
+export async function updateLegalText(
+  textId: string,
+  input: LegalTextInput,
+): Promise<Omit<LegalText, 'id' | 'ownerId' | 'addedDate'>> {
   const clean = sanitizeLegalTextInput(input);
   try {
     await updateDoc(doc(db, 'legalTexts', textId), {
@@ -1145,6 +1181,75 @@ export async function updateLegalText(textId: string, input: LegalTextInput): Pr
       updatedAt: serverTimestamp(),
     });
     return clean;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `legalTexts/${textId}`);
+  }
+}
+
+export async function updateLegalTextAnalysis(
+  textId: string,
+  analysis: {
+    title: string;
+    area: CauseType;
+    category: LegalTextCategory;
+    reference: string;
+    tags: string[];
+    summary: string;
+    content: string;
+  },
+): Promise<{
+  title: string;
+  area: CauseType;
+  category: LegalTextCategory;
+  reference: string;
+  tags: string[];
+  summary: string;
+  content: string;
+}> {
+  const area: CauseType = (CAUSE_TYPES as readonly string[]).includes(analysis.area)
+    ? analysis.area
+    : 'Outro';
+  const category: LegalTextCategory = (LEGAL_TEXT_CATEGORIES as readonly string[]).includes(
+    analysis.category,
+  )
+    ? analysis.category
+    : 'Outro';
+  const rawTitle = sanitizeString(analysis.title, SCHEMA_LIMITS.MAX_LEGAL_TEXT_TITLE);
+  const title = rawTitle.length >= SCHEMA_LIMITS.MIN_LEGAL_TEXT_TITLE ? rawTitle : 'Texto jurídico em PDF';
+  const summary = sanitizeString(analysis.summary || '', SCHEMA_LIMITS.MAX_LEGAL_TEXT_SUMMARY);
+  const rawContent = (analysis.content || '').trim().slice(0, SCHEMA_LIMITS.MAX_LEGAL_TEXT_CONTENT);
+  const content = rawContent || summary || title;
+  const payload = {
+    title,
+    area,
+    category,
+    reference: sanitizeString(analysis.reference || '', SCHEMA_LIMITS.MAX_LEGAL_TEXT_REFERENCE),
+    tags: sanitizeLegalTextTags(Array.isArray(analysis.tags) ? analysis.tags : []),
+    summary,
+    content,
+  };
+  try {
+    await updateDoc(doc(db, 'legalTexts', textId), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `legalTexts/${textId}`);
+  }
+}
+
+export async function updateLegalTextDriveLink(
+  textId: string,
+  driveFileId: string,
+  driveWebViewLink: string,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'legalTexts', textId), {
+      driveFileId: sanitizeString(driveFileId, 128),
+      driveWebViewLink: sanitizeUrl(driveWebViewLink),
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `legalTexts/${textId}`);
   }
@@ -1164,6 +1269,7 @@ export async function toggleLegalTextFavorite(textId: string, favorite: boolean)
 export async function deleteLegalText(textId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'legalTexts', textId));
+    await deleteDocumentBlob(textId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `legalTexts/${textId}`);
   }

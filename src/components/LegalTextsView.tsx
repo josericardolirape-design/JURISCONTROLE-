@@ -2,32 +2,47 @@ import { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
+  CloudUpload,
   Copy,
   ExternalLink,
   Eye,
+  FileText,
   FileUp,
+  Loader2,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Star,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { formatDateBr, safeExternalUrl } from '../lib/legalUtils';
+import { formatBytes } from '../services/driveService';
 import type { LegalTextInput } from '../services/legalStore';
 import {
   CAUSE_TYPES,
   LEGAL_TEXT_CATEGORIES,
   SCHEMA_LIMITS,
+  type CaseDocument,
   type CauseType,
   type LegalText,
   type LegalTextCategory,
 } from '../types/legal';
+import { DocumentPreviewModal } from './DocumentPreviewModal';
+
+const AUTO_DRIVE_KEY = 'juriscontrole_acervo_auto_drive';
 
 type AreaFilter = 'todas' | 'favoritos' | CauseType;
 
 interface LegalTextsViewProps {
   texts: LegalText[];
+  analyzingIds: string[];
+  uploadingDriveIds: string[];
+  onImportPdfs: (files: File[], autoUploadToDrive: boolean) => Promise<void>;
+  onReanalyze: (item: LegalText) => Promise<void>;
+  onUploadToDrive: (item: LegalText) => Promise<void>;
   onCreate: (input: LegalTextInput) => Promise<LegalText>;
   onUpdate: (textId: string, input: LegalTextInput) => Promise<void>;
   onToggleFavorite: (textId: string, nextFavorite: boolean) => Promise<void>;
@@ -41,9 +56,18 @@ interface TextFormState {
   category: LegalTextCategory;
   reference: string;
   tagsInput: string;
+  summary: string;
   externalUrl: string;
   content: string;
   favorite: boolean;
+}
+
+function readAutoDrivePref(): boolean {
+  try {
+    return window.localStorage.getItem(AUTO_DRIVE_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
 function makeEmptyForm(defaultArea: CauseType): TextFormState {
@@ -53,6 +77,7 @@ function makeEmptyForm(defaultArea: CauseType): TextFormState {
     category: 'Tese / Fundamentação',
     reference: '',
     tagsInput: '',
+    summary: '',
     externalUrl: '',
     content: '',
     favorite: false,
@@ -81,18 +106,52 @@ function buildCopyPayload(item: LegalText, includeReference: boolean): string {
   return `${headerParts.join('\n')}\n\n${item.content}`;
 }
 
+function toPreviewDoc(item: LegalText): CaseDocument {
+  return {
+    id: item.id,
+    ownerId: item.ownerId,
+    caseId: '',
+    clientName: item.area,
+    fileName: item.fileName || `${item.title}.pdf`,
+    mimeType: item.mimeType || 'application/pdf',
+    sizeBytes: item.sizeBytes ?? 0,
+    documentType: item.category,
+    detectedName: item.title,
+    detectedCpf: '',
+    summary: item.summary || '',
+    confidence: 'alta',
+    matchStatus: 'arquivado',
+    matchMethod: 'manual',
+    driveFileId: item.driveFileId || '',
+    driveWebViewLink: item.driveWebViewLink || '',
+    addedDate: item.addedDate,
+  };
+}
+
 export function LegalTextsView({
   texts,
+  analyzingIds,
+  uploadingDriveIds,
+  onImportPdfs,
+  onReanalyze,
+  onUploadToDrive,
   onCreate,
   onUpdate,
   onToggleFavorite,
   onDelete,
   onNotify,
 }: LegalTextsViewProps) {
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+
   const [areaFilter, setAreaFilter] = useState<AreaFilter>('todas');
   const [categoryFilter, setCategoryFilter] = useState<'todas' | LegalTextCategory>('todas');
   const [search, setSearch] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [autoUploadDrive, setAutoUploadDrive] = useState<boolean>(readAutoDrivePref);
 
+  const [previewItem, setPreviewItem] = useState<LegalText | null>(null);
   const [readerItem, setReaderItem] = useState<LegalText | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<LegalText | null>(null);
@@ -103,7 +162,28 @@ export function LegalTextsView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const importFileRef = useRef<HTMLInputElement | null>(null);
+  function toggleAutoDrive(next: boolean) {
+    setAutoUploadDrive(next);
+    try {
+      window.localStorage.setItem(AUTO_DRIVE_KEY, next ? '1' : '0');
+    } catch {
+      // Ignora bloqueio de localStorage
+    }
+  }
+
+  async function handlePdfFilesChosen(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    if (pdfInputRef.current) {
+      pdfInputRef.current.value = '';
+    }
+    setImporting(true);
+    try {
+      await onImportPdfs(files, autoUploadDrive);
+    } finally {
+      setImporting(false);
+    }
+  }
 
   const favoriteCount = useMemo(() => texts.filter((t) => t.favorite).length, [texts]);
 
@@ -138,6 +218,8 @@ export function LegalTextsView({
         return (
           t.title.toLowerCase().includes(q) ||
           t.content.toLowerCase().includes(q) ||
+          (t.summary || '').toLowerCase().includes(q) ||
+          (t.fileName || '').toLowerCase().includes(q) ||
           t.area.toLowerCase().includes(q) ||
           t.category.toLowerCase().includes(q) ||
           t.reference.toLowerCase().includes(q) ||
@@ -182,6 +264,7 @@ export function LegalTextsView({
       category: item.category,
       reference: item.reference,
       tagsInput: item.tags.join(', '),
+      summary: item.summary || '',
       externalUrl: item.externalUrl,
       content: item.content,
       favorite: item.favorite,
@@ -212,7 +295,9 @@ export function LegalTextsView({
     setBusyId(item.id);
     try {
       await onToggleFavorite(item.id, !item.favorite);
-      setReaderItem((curr) => (curr && curr.id === item.id ? { ...curr, favorite: !item.favorite } : curr));
+      setReaderItem((curr) =>
+        curr && curr.id === item.id ? { ...curr, favorite: !item.favorite } : curr,
+      );
     } finally {
       setBusyId(null);
     }
@@ -224,6 +309,7 @@ export function LegalTextsView({
       await onDelete(textId);
       setConfirmDeleteId(null);
       setReaderItem((curr) => (curr && curr.id === textId ? null : curr));
+      setPreviewItem((curr) => (curr && curr.id === textId ? null : curr));
     } finally {
       setBusyId(null);
     }
@@ -248,11 +334,6 @@ export function LegalTextsView({
         content: rawText.slice(0, SCHEMA_LIMITS.MAX_LEGAL_TEXT_CONTENT),
       }));
       setFormError(null);
-      if (rawText.length > SCHEMA_LIMITS.MAX_LEGAL_TEXT_CONTENT) {
-        onNotify(
-          `Texto limitado aos primeiros ${SCHEMA_LIMITS.MAX_LEGAL_TEXT_CONTENT.toLocaleString('pt-BR')} caracteres.`,
-        );
-      }
     } catch {
       setFormError('Não foi possível ler o arquivo de texto.');
     }
@@ -269,7 +350,7 @@ export function LegalTextsView({
       return;
     }
     if (!content) {
-      setFormError('Cole ou digite o conteúdo do texto jurídico.');
+      setFormError('Cole ou digite o conteúdo ou resumo do texto jurídico.');
       return;
     }
     if (externalUrl && !SCHEMA_LIMITS.URL_PATTERN.test(externalUrl)) {
@@ -284,6 +365,7 @@ export function LegalTextsView({
       content,
       reference: formState.reference.trim(),
       tags: parseTagsInput(formState.tagsInput),
+      summary: formState.summary.trim(),
       externalUrl,
       favorite: formState.favorite,
     };
@@ -308,8 +390,12 @@ export function LegalTextsView({
   function renderCard(item: LegalText) {
     const isDeleting = confirmDeleteId === item.id;
     const isCopied = copiedId === item.id;
-    const preview = item.content.replace(/\s+/g, ' ').trim();
+    const isAnalyzing = analyzingIds.includes(item.id);
+    const isUploadingDrive = uploadingDriveIds.includes(item.id);
+    const hasPdf = Boolean(item.fileName);
+    const preview = (item.summary || item.content).replace(/\s+/g, ' ').trim();
     const safeLink = safeExternalUrl(item.externalUrl);
+    const safeDriveLink = safeExternalUrl(item.driveWebViewLink || '');
 
     return (
       <article
@@ -317,23 +403,38 @@ export function LegalTextsView({
         className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col gap-3 transition-colors hover:border-slate-300"
       >
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1 space-y-1">
-            <h3 className="text-sm sm:text-[15px] font-semibold text-slate-900 leading-snug break-words">
-              {item.title}
-            </h3>
-            <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <span className="font-medium text-slate-700">{item.area}</span>
-              <span aria-hidden="true">·</span>
-              <span>{item.category}</span>
-              {item.reference && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="truncate max-w-[260px]">{item.reference}</span>
-                </>
-              )}
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">{formatDateBr(item.addedDate)}</span>
-            </p>
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            {hasPdf && (
+              <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0 mt-0.5">
+                <FileText className="w-4 h-4 text-blue-700" />
+              </div>
+            )}
+            <div className="min-w-0 flex-1 space-y-1">
+              <h3 className="text-sm sm:text-[15px] font-semibold text-slate-900 leading-snug break-words">
+                {item.title}
+              </h3>
+              <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <span className="font-medium text-slate-700">{item.area}</span>
+                <span aria-hidden="true">·</span>
+                <span>{item.category}</span>
+                {hasPdf && item.sizeBytes ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">
+                      PDF {formatBytes(String(item.sizeBytes))}
+                    </span>
+                  </>
+                ) : null}
+                {item.reference && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="truncate max-w-[240px]">{item.reference}</span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums">{formatDateBr(item.addedDate)}</span>
+              </p>
+            </div>
           </div>
 
           <button
@@ -351,9 +452,22 @@ export function LegalTextsView({
           </button>
         </div>
 
-        <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed line-clamp-3">
-          {preview}
-        </p>
+        {isAnalyzing ? (
+          <div className="flex items-center gap-2 text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-xl px-3 py-2.5">
+            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            <span>Lendo PDF para identificar assunto, área do Direito e nomear automaticamente...</span>
+          </div>
+        ) : (
+          <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed line-clamp-3">
+            {preview}
+          </p>
+        )}
+
+        {hasPdf && item.fileName && (
+          <p className="text-[11px] text-slate-400 truncate">
+            Arquivo original: {item.fileName}
+          </p>
+        )}
 
         {item.tags.length > 0 && (
           <p className="text-[11px] text-slate-500">
@@ -362,13 +476,24 @@ export function LegalTextsView({
         )}
 
         <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-2">
+          {hasPdf && (
+            <button
+              type="button"
+              onClick={() => setPreviewItem(item)}
+              className="btn-soft-3d min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5 text-blue-700" />
+              Ver PDF
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setReaderItem(item)}
             className="btn-soft-3d min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Eye className="w-3.5 h-3.5 text-slate-600" />
-            Ler texto
+            <BookOpen className="w-3.5 h-3.5 text-slate-600" />
+            {hasPdf ? 'Resumo / texto' : 'Ler texto'}
           </button>
 
           <button
@@ -388,6 +513,44 @@ export function LegalTextsView({
               </>
             )}
           </button>
+
+          {hasPdf && (
+            <button
+              type="button"
+              disabled={isAnalyzing}
+              onClick={() => void onReanalyze(item)}
+              className="btn-soft-3d min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-slate-600 ${isAnalyzing ? 'animate-spin' : ''}`} />
+              Identificar
+            </button>
+          )}
+
+          {hasPdf && safeDriveLink ? (
+            <a
+              href={safeDriveLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-soft-3d min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 whitespace-nowrap shrink-0"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Drive
+            </a>
+          ) : hasPdf ? (
+            <button
+              type="button"
+              disabled={isUploadingDrive}
+              onClick={() => void onUploadToDrive(item)}
+              className="btn-soft-3d min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              {isUploadingDrive ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" />
+              ) : (
+                <CloudUpload className="w-3.5 h-3.5 text-blue-700" />
+              )}
+              {isUploadingDrive ? 'Enviando...' : 'Salvar no Drive'}
+            </button>
+          ) : null}
 
           {safeLink && (
             <a
@@ -445,27 +608,85 @@ export function LegalTextsView({
 
   return (
     <div className="space-y-5">
-      {/* Cabeçalho contextual — deixa clara a diferença entre Acervo e Biblioteca de clientes */}
-      <section className="rounded-2xl border border-slate-200 bg-slate-50/60 p-5">
+      {/* Zona de upload de PDFs com identificação e nomeação automática */}
+      <section
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragging(true);
+        }}
+        onDragLeave={() => setIsDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragging(false);
+          void handlePdfFilesChosen(e.dataTransfer.files);
+        }}
+        className={`rounded-2xl border-2 border-dashed p-5 transition-colors ${
+          isDragging ? 'border-blue-600 bg-blue-50/70' : 'border-slate-200 bg-slate-50/50'
+        }`}
+      >
+        <input
+          ref={pdfInputRef}
+          type="file"
+          multiple
+          accept="application/pdf,.pdf"
+          className="hidden"
+          onChange={(e) => void handlePdfFilesChosen(e.target.files)}
+        />
+
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <h2 className="text-base font-semibold text-slate-900">
-              Textos e modelos por área do Direito
+              Enviar PDFs para o Acervo Jurídico
             </h2>
             <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
-              Guarde teses, cláusulas, petições-modelo, súmulas e fundamentações catalogadas por área para consultar e copiar rapidamente — separado da <strong>Biblioteca</strong> de documentos dos clientes.
+              Envie ou arraste seus PDFs (modelos, teses, cláusulas, súmulas ou julgados). O sistema{' '}
+              <strong>lê o conteúdo, nomeia automaticamente</strong>, classifica pela{' '}
+              <strong>área do Direito</strong> e gera um resumo — separado da <strong>Biblioteca</strong> de documentos dos clientes.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="btn-primary-3d w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Novo texto
-          </button>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => pdfInputRef.current?.click()}
+              className="btn-primary-3d min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              {importing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Enviando...
+                </>
+              ) : (
+                <>
+                  <Upload className="w-4 h-4" />
+                  Enviar PDFs
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="btn-soft-3d min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-slate-600" />
+              Texto manual
+            </button>
+          </div>
         </div>
+
+        <label className="mt-4 pt-3 border-t border-slate-200/80 flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={autoUploadDrive}
+            onChange={(e) => toggleAutoDrive(e.target.checked)}
+            className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600 shrink-0"
+          />
+          <span className="leading-relaxed">
+            <strong>Salvar cópia automaticamente no Google Drive</strong> (pasta Acervo Jurídico por área) para abrir os PDFs em qualquer celular ou computador.
+          </span>
+        </label>
       </section>
 
       {/* Busca e filtro por categoria */}
@@ -476,7 +697,7 @@ export function LegalTextsView({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar título, trecho do texto, súmula, artigo ou palavra-chave..."
+            placeholder="Buscar título, resumo, súmula, nome do PDF ou palavra-chave..."
             className="w-full min-h-[44px] pl-10 pr-4 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-blue-600"
           />
         </div>
@@ -592,18 +813,18 @@ export function LegalTextsView({
             </p>
             <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
               {texts.length === 0
-                ? 'Cadastre modelos de petições, teses, cláusulas ou jurisprudências e organize tudo por área do Direito para usar nos seus processos.'
+                ? 'Envie seus PDFs jurídicos acima para o sistema identificar do que se tratam, nomear e organizar tudo automaticamente por área.'
                 : 'Tente limpar a busca ou escolher outra área/tipo acima.'}
             </p>
           </div>
           {texts.length === 0 ? (
             <button
               type="button"
-              onClick={openCreateModal}
+              onClick={() => pdfInputRef.current?.click()}
               className="btn-primary-3d min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
-              Cadastrar primeiro texto
+              <Upload className="w-4 h-4" />
+              Enviar primeiro PDF
             </button>
           ) : (
             <button
@@ -650,7 +871,15 @@ export function LegalTextsView({
         </div>
       )}
 
-      {/* Modal de leitura confortável */}
+      {/* Visualizador de PDF */}
+      {previewItem && (
+        <DocumentPreviewModal
+          doc={toPreviewDoc(previewItem)}
+          onClose={() => setPreviewItem(null)}
+        />
+      )}
+
+      {/* Modal de leitura confortável (resumo e texto extraído) */}
       {readerItem && (
         <div
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-6 no-print"
@@ -690,6 +919,13 @@ export function LegalTextsView({
             </div>
 
             <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
+              {readerItem.summary && (
+                <div className="rounded-xl bg-blue-50/70 border border-blue-200 px-4 py-3 text-xs text-blue-950 leading-relaxed">
+                  <span className="font-semibold">Resumo: </span>
+                  {readerItem.summary}
+                </div>
+              )}
+
               {readerItem.reference && (
                 <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-xs text-slate-700">
                   <span className="font-semibold text-slate-900">Referência / fonte: </span>
@@ -727,6 +963,21 @@ export function LegalTextsView({
                 )}
               </button>
 
+              {readerItem.fileName && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = readerItem;
+                    setReaderItem(null);
+                    setPreviewItem(target);
+                  }}
+                  className="btn-soft-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5 text-blue-700" />
+                  Abrir PDF
+                </button>
+              )}
+
               {readerItem.reference && (
                 <button
                   type="button"
@@ -750,21 +1001,6 @@ export function LegalTextsView({
                 />
                 {readerItem.favorite ? 'Favorito' : 'Favoritar'}
               </button>
-
-              {(() => {
-                const safeLink = safeExternalUrl(readerItem.externalUrl);
-                return safeLink ? (
-                  <a
-                    href={safeLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-soft-3d min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-blue-700 whitespace-nowrap shrink-0"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    Abrir fonte
-                  </a>
-                ) : null;
-              })()}
 
               <button
                 type="button"
@@ -800,7 +1036,7 @@ export function LegalTextsView({
                 id="legal-text-form-title"
                 className="font-display text-base sm:text-lg font-bold text-slate-900"
               >
-                {editingItem ? 'Editar texto jurídico' : 'Novo texto no acervo'}
+                {editingItem ? 'Editar item do acervo' : 'Novo texto no acervo'}
               </h2>
               <button
                 type="button"
@@ -822,7 +1058,7 @@ export function LegalTextsView({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5" htmlFor="lt-title">
-                  Título *
+                  Título / Nome no acervo *
                 </label>
                 <input
                   id="lt-title"
@@ -881,6 +1117,21 @@ export function LegalTextsView({
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5" htmlFor="lt-summary">
+                  Resumo curto (opcional)
+                </label>
+                <input
+                  id="lt-summary"
+                  type="text"
+                  maxLength={SCHEMA_LIMITS.MAX_LEGAL_TEXT_SUMMARY}
+                  value={formState.summary}
+                  onChange={(e) => setFormState((p) => ({ ...p, summary: e.target.value }))}
+                  placeholder="Do que trata este arquivo e quando utilizá-lo..."
+                  className="w-full min-h-[42px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5" htmlFor="lt-ref">
@@ -930,7 +1181,7 @@ export function LegalTextsView({
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                   <label className="text-xs font-semibold text-slate-700" htmlFor="lt-content">
-                    Conteúdo do texto jurídico *
+                    Conteúdo / trechos principais *
                   </label>
                   <div className="flex items-center gap-3">
                     <input
@@ -957,7 +1208,7 @@ export function LegalTextsView({
                 <textarea
                   id="lt-content"
                   required
-                  rows={10}
+                  rows={8}
                   maxLength={SCHEMA_LIMITS.MAX_LEGAL_TEXT_CONTENT}
                   value={formState.content}
                   onChange={(e) => setFormState((p) => ({ ...p, content: e.target.value }))}
