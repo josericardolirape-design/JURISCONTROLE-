@@ -1,4 +1,5 @@
 import { auth } from '../lib/firebase';
+import { getCanonicalMimeType, getFileFormatLabel } from '../lib/fileFormats';
 import {
   CAUSE_TYPES,
   LEGAL_TEXT_CATEGORIES,
@@ -35,22 +36,25 @@ function blobToBase64(blob: Blob): Promise<string> {
 export async function analyzeLegalTextPdf(
   blob: Blob,
   fileName: string,
+  mimeType?: string,
 ): Promise<LegalTextAnalysisResult> {
   if (!blob || blob.size === 0) {
-    throw new Error('Arquivo PDF vazio ou inválido.');
+    throw new Error('Arquivo vazio ou inválido.');
   }
   if (blob.size > MAX_PDF_BYTES) {
     throw new Error(
-      'PDF muito grande para leitura automática (limite de 15 MB). O arquivo foi salvo — você pode nomeá-lo manualmente.',
+      'Arquivo muito grande para leitura automática (limite de 15 MB). O arquivo foi salvo — você pode nomeá-lo manualmente.',
     );
   }
 
+  const resolvedMime = getCanonicalMimeType(fileName, mimeType || blob.type);
+  const formatLabel = getFileFormatLabel(fileName, resolvedMime);
   const fileBase64 = await blobToBase64(blob);
 
   const sendRequest = async (forceRefresh: boolean): Promise<Response> => {
     const idToken = auth.currentUser ? await auth.currentUser.getIdToken(forceRefresh) : '';
     if (!idToken) {
-      throw new Error('Faça login novamente para analisar o PDF automaticamente.');
+      throw new Error('Faça login novamente para analisar o arquivo automaticamente.');
     }
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 60000);
@@ -63,16 +67,16 @@ export async function analyzeLegalTextPdf(
         },
         body: JSON.stringify({
           fileBase64,
-          mimeType: 'application/pdf',
+          mimeType: resolvedMime,
           fileName: fileName.slice(0, 120),
         }),
         signal: controller.signal,
       });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        throw new Error('A leitura automática demorou demais. Clique em "Identificar" para tentar novamente.');
+        throw new Error(`A leitura automática do ${formatLabel} demorou demais. Clique em "Identificar" para tentar novamente.`);
       }
-      throw new Error('Sem conexão com o leitor automático. O PDF continua salvo no acervo.');
+      throw new Error('Sem conexão com o leitor automático. O arquivo continua salvo no acervo.');
     } finally {
       window.clearTimeout(timeoutId);
     }

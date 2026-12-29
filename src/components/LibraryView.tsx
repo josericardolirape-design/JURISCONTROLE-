@@ -206,7 +206,7 @@ export function LibraryView({
           ref={fileInputRef}
           type="file"
           multiple
-          accept="application/pdf,image/*,.doc,.docx"
+          accept="application/pdf,image/*,.doc,.docx,.xls,.xlsx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           className="hidden"
           onChange={(e) => void handleFilesChosen(e.target.files)}
         />

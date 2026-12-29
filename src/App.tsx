@@ -34,6 +34,11 @@ import {
   getInitialAuthError,
   redirectAuthReadyPromise,
 } from './lib/firebase';
+import {
+  getCanonicalMimeType,
+  getFileFormatLabel,
+  isAcervoSupportedFile,
+} from './lib/fileFormats';
 import { matchDocumentToCases } from './lib/documentMatcher';
 import { classifyAlert, getTodayIso } from './lib/legalUtils';
 import { getDocumentBlob, saveDocumentBlob } from './services/docStore';
@@ -645,8 +650,7 @@ export default function App() {
           ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
           : Math.random().toString(36).slice(2, 10);
       const id = `doc_${Date.now()}_${rand}`.slice(0, 128);
-      const mimeType =
-        file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream');
+      const mimeType = getCanonicalMimeType(file.name, file.type);
 
       try {
         await saveDocumentBlob(id, file);
@@ -933,13 +937,16 @@ export default function App() {
     fileName: string,
     area: string,
     allowAuthPrompt = true,
+    mimeType?: string,
   ): Promise<boolean> {
     setUploadingDriveTextIds((prev) => (prev.includes(textId) ? prev : [...prev, textId]));
+    const resolvedMime = getCanonicalMimeType(fileName, mimeType || blob.type);
+    const formatLabel = getFileFormatLabel(fileName, resolvedMime);
     try {
       if (!getDriveAccessToken()) {
         if (!allowAuthPrompt) {
           setDataError(
-            'Google Drive ainda não conectado neste aparelho. Clique em "Conectar Google Drive" (ou "Salvar no Drive" no PDF) para autorizar.',
+            'Google Drive ainda não conectado neste aparelho. Clique em "Conectar Google Drive" (ou "Salvar no Drive" no arquivo) para autorizar.',
           );
           return false;
         }
@@ -951,14 +958,14 @@ export default function App() {
         uploaded = await uploadFileToDrive({
           blob,
           filename: fileName,
-          mimeType: 'application/pdf',
+          mimeType: resolvedMime,
           clientFolder,
         });
       } catch (innerErr) {
         if (innerErr instanceof Error && innerErr.message === 'DRIVE_AUTH_REQUIRED') {
           if (!allowAuthPrompt) {
             setDataError(
-              'A autorização do Google Drive expirou. Clique em "Salvar no Drive" no PDF para reconectar.',
+              'A autorização do Google Drive expirou. Clique em "Salvar no Drive" no arquivo para reconectar.',
             );
             return false;
           }
@@ -966,7 +973,7 @@ export default function App() {
           uploaded = await uploadFileToDrive({
             blob,
             filename: fileName,
-            mimeType: 'application/pdf',
+            mimeType: resolvedMime,
             clientFolder,
           });
         } else {
@@ -982,7 +989,7 @@ export default function App() {
             : t,
         ),
       );
-      showToast('PDF salvo no Google Drive (Acervo Jurídico).');
+      showToast(`${formatLabel} salvo no Google Drive (Acervo Jurídico).`);
       return true;
     } catch (err) {
       console.error(err);
@@ -1002,10 +1009,11 @@ export default function App() {
     textId: string,
     blob: Blob,
     fileName: string,
+    mimeType?: string,
   ): Promise<string | null> {
     setAnalyzingTextIds((prev) => (prev.includes(textId) ? prev : [...prev, textId]));
     try {
-      const analysis = await analyzeLegalTextPdf(blob, fileName);
+      const analysis = await analyzeLegalTextPdf(blob, fileName, mimeType);
       const saved = await updateLegalTextAnalysis(textId, analysis);
       setLegalTexts((prev) =>
         prev
@@ -1050,14 +1058,13 @@ export default function App() {
 
     let added = 0;
     for (const file of files) {
-      const isPdf =
-        (file.type || '').toLowerCase() === 'application/pdf' ||
-        file.name.toLowerCase().endsWith('.pdf');
-      if (!isPdf) {
-        showToast(`"${file.name}" ignorado — envie arquivos em PDF.`);
+      if (!isAcervoSupportedFile(file.name, file.type)) {
+        showToast(`"${file.name}" ignorado — envie PDF, Word (.doc/.docx) ou Excel (.xls/.xlsx).`);
         continue;
       }
 
+      const resolvedMime = getCanonicalMimeType(file.name, file.type);
+      const formatLabel = getFileFormatLabel(file.name, resolvedMime);
       const rand =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
@@ -1065,27 +1072,27 @@ export default function App() {
       const id = `txt_${Date.now()}_${rand}`.slice(0, 128);
       const cleanInitialTitle =
         file.name
-          .replace(/\.pdf$/i, '')
+          .replace(/\.(pdf|docx?|xlsx?)$/i, '')
           .replace(/[_-]+/g, ' ')
           .replace(/\s+/g, ' ')
           .trim()
-          .slice(0, 160) || 'PDF jurídico';
+          .slice(0, 160) || `${formatLabel} jurídico`;
 
       try {
         await saveDocumentBlob(id, file);
         const created = await createLegalText(user.uid, {
           id,
-          title: cleanInitialTitle.length >= 2 ? cleanInitialTitle : 'PDF jurídico',
+          title: cleanInitialTitle.length >= 2 ? cleanInitialTitle : `${formatLabel} jurídico`,
           area: 'Outro',
           category: 'Outro',
-          content: 'Aguardando leitura automática do PDF...',
+          content: 'Aguardando leitura automática do arquivo...',
           summary: '',
           reference: '',
           tags: [],
           externalUrl: '',
           favorite: false,
           fileName: file.name,
-          mimeType: 'application/pdf',
+          mimeType: resolvedMime,
           sizeBytes: file.size,
           driveFileId: '',
           driveWebViewLink: '',
@@ -1099,9 +1106,16 @@ export default function App() {
         added += 1;
 
         void (async () => {
-          const detectedArea = await runLegalTextAnalysis(id, file, file.name);
+          const detectedArea = await runLegalTextAnalysis(id, file, file.name, resolvedMime);
           if (autoUploadToDrive && driveAuthorizedForBatch) {
-            await uploadLegalTextBlobToDrive(id, file, file.name, detectedArea || 'Geral', false);
+            await uploadLegalTextBlobToDrive(
+              id,
+              file,
+              file.name,
+              detectedArea || 'Geral',
+              false,
+              resolvedMime,
+            );
           }
         })();
       } catch (err) {
@@ -1113,8 +1127,8 @@ export default function App() {
     if (added > 0) {
       showToast(
         added === 1
-          ? 'PDF enviado. Identificando assunto, área e nomeando...'
-          : `${added} PDFs enviados. Identificando e nomeando automaticamente...`,
+          ? 'Arquivo enviado. Identificando formato, assunto, área e nomeando...'
+          : `${added} arquivos enviados. Identificando e nomeando automaticamente...`,
       );
     }
   }
@@ -1139,7 +1153,12 @@ export default function App() {
       showToast('Cópia local não encontrada neste aparelho. Salve o PDF no Drive para acessar em qualquer lugar.');
       return;
     }
-    await runLegalTextAnalysis(item.id, blob, item.fileName || `${item.title}.pdf`);
+    await runLegalTextAnalysis(
+      item.id,
+      blob,
+      item.fileName || `${item.title}.pdf`,
+      item.mimeType,
+    );
   }
 
   async function handleUploadLegalTextToDrive(item: LegalText) {
@@ -1163,7 +1182,7 @@ export default function App() {
       return;
     }
     const safeFileName = item.fileName || `${item.title}.pdf`;
-    await uploadLegalTextBlobToDrive(item.id, blob, safeFileName, item.area, false);
+    await uploadLegalTextBlobToDrive(item.id, blob, safeFileName, item.area, false, item.mimeType);
   }
 
   async function handleDeleteCase(

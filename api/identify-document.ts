@@ -286,19 +286,85 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
       : 'application/pdf';
     const fileName = sanitizePromptFileName(parsedBody.fileName);
 
-    const isPdf = rawMime === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf');
+    const lowerName = fileName.toLowerCase();
+    const isPdf = rawMime === 'application/pdf' || lowerName.endsWith('.pdf');
     const isImage = ALLOWED_IMAGE_MIMES.has(rawMime);
+    const isDocx =
+      rawMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+      lowerName.endsWith('.docx');
+    const isDoc = rawMime === 'application/msword' || lowerName.endsWith('.doc');
+    const isExcel =
+      rawMime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+      rawMime === 'application/vnd.ms-excel' ||
+      lowerName.endsWith('.xlsx') ||
+      lowerName.endsWith('.xls');
 
-    if (!isPdf && !isImage) {
+    if (!isPdf && !isImage && !isDocx && !isDoc && !isExcel) {
       res.status(400).json({
-        error: 'Envie imagem (JPG, PNG, WebP) ou PDF para identificação automática.',
+        error: 'Envie imagem (JPG, PNG, WebP), PDF, Word (.doc/.docx) ou Excel (.xls/.xlsx) para identificação automática.',
       });
       return;
     }
 
-    const mediaBlock = isPdf
-      ? { type: 'document' as const, mime_type: 'application/pdf', data: cleanBase64 }
-      : { type: 'image' as const, mime_type: rawMime, data: cleanBase64 };
+    let primaryInput:
+      | { type: 'document'; mime_type: string; data: string }
+      | { type: 'image'; mime_type: string; data: string }
+      | { type: 'text'; text: string };
+
+    if (isPdf) {
+      primaryInput = { type: 'document', mime_type: 'application/pdf', data: cleanBase64 };
+    } else if (isImage) {
+      primaryInput = { type: 'image', mime_type: rawMime, data: cleanBase64 };
+    } else {
+      const buffer = Buffer.from(cleanBase64, 'base64');
+      let extractedText = '';
+      if (isDocx) {
+        const mammothMod = await import('mammoth');
+        const mammoth = mammothMod.default ?? mammothMod;
+        const result = await mammoth.extractRawText({ buffer });
+        extractedText = (result.value || '').trim().slice(0, 25000);
+      } else if (isExcel) {
+        const xlsxMod = await import('xlsx');
+        const XLSX = xlsxMod.default ?? xlsxMod;
+        const workbook = XLSX.read(buffer, { type: 'buffer' });
+        const sections: string[] = [];
+        let total = 0;
+        for (const sheetName of workbook.SheetNames.slice(0, 8)) {
+          const sheet = workbook.Sheets[sheetName];
+          if (!sheet) continue;
+          const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false }).trim();
+          if (!csv) continue;
+          const chunk = `=== Planilha: ${sheetName} ===\n${csv}`;
+          sections.push(chunk);
+          total += chunk.length;
+          if (total >= 25000) break;
+        }
+        extractedText = sections.join('\n\n').slice(0, 25000);
+      } else {
+        const utf16Runs = buffer.toString('utf16le').match(/[A-Za-zÀ-ÿ0-9.,;:!?()/\-"' \n\t]{12,}/g) || [];
+        const joinedUtf16 = utf16Runs.join(' ').replace(/\s+/g, ' ').trim();
+        extractedText =
+          joinedUtf16.length >= 40
+            ? joinedUtf16.slice(0, 25000)
+            : (buffer.toString('latin1').match(/[A-Za-zÀ-ÿ0-9.,;:!?()/\-"' \n\t]{12,}/g) || [])
+                .join(' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 25000);
+      }
+      if (!extractedText || extractedText.length < 10) {
+        res.status(422).json({
+          error: isDoc
+            ? 'Arquivo .doc antigo não pôde ser lido automaticamente. Salve como .docx ou PDF para leitura completa.'
+            : 'Não foi possível extrair texto legível deste arquivo Office.',
+        });
+        return;
+      }
+      primaryInput = {
+        type: 'text',
+        text: `Conteúdo extraído da ${isExcel ? 'planilha Excel' : 'documento Word'}:\n${extractedText}`,
+      };
+    }
 
     // Import dinâmico evita FUNCTION_INVOCATION_FAILED caso o ambiente tenha restrição de módulo.
     const { GoogleGenAI } = await import('@google/genai');
@@ -313,9 +379,9 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
     });
 
     const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+      model: isPdf || isImage ? 'gemini-helium' : 'gemini-3.5-flash-lite',
       input: [
-        mediaBlock,
+        primaryInput,
         {
           type: 'text',
           text:

@@ -25,6 +25,7 @@ import {
   getAuthErrorCode,
   getDriveAccessToken,
 } from '../lib/firebase';
+import { ACERVO_ACCEPT_ATTR, getFileFormatLabel } from '../lib/fileFormats';
 import { formatDateBr, safeExternalUrl } from '../lib/legalUtils';
 import { formatBytes } from '../services/driveService';
 import type { LegalTextInput } from '../services/legalStore';
@@ -467,7 +468,7 @@ export function LegalTextsView({
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums">
-                      PDF {formatBytes(String(item.sizeBytes))}
+                      {getFileFormatLabel(item.fileName, item.mimeType)} {formatBytes(String(item.sizeBytes))}
                     </span>
                   </>
                 ) : null}
@@ -501,7 +502,9 @@ export function LegalTextsView({
         {isAnalyzing ? (
           <div className="flex items-center gap-2 text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-xl px-3 py-2.5">
             <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-            <span>Lendo PDF para identificar assunto, área do Direito e nomear automaticamente...</span>
+            <span>
+              Lendo {getFileFormatLabel(item.fileName, item.mimeType)} para identificar assunto, área do Direito e nomear automaticamente...
+            </span>
           </div>
         ) : (
           <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed line-clamp-3">
@@ -529,7 +532,7 @@ export function LegalTextsView({
               className="btn-soft-3d min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Eye className="w-3.5 h-3.5 text-blue-700" />
-              Ver PDF
+              {`Ver ${getFileFormatLabel(item.fileName, item.mimeType)}`}
             </button>
           )}
 
@@ -678,7 +681,7 @@ export function LegalTextsView({
           ref={pdfInputRef}
           type="file"
           multiple
-          accept="application/pdf,.pdf"
+          accept={ACERVO_ACCEPT_ATTR}
           className="hidden"
           onChange={(e) => void handlePdfFilesChosen(e.target.files)}
         />
@@ -686,11 +689,11 @@ export function LegalTextsView({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <h2 className="text-base font-semibold text-slate-900">
-              Enviar PDFs para o Acervo Jurídico
+              Enviar arquivos para o Acervo Jurídico
             </h2>
             <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
-              Envie ou arraste seus PDFs (modelos, teses, cláusulas, súmulas ou julgados). O sistema{' '}
-              <strong>lê o conteúdo, nomeia automaticamente</strong>, classifica pela{' '}
+              Envie ou arraste arquivos em <strong>PDF, Word (.doc/.docx) ou Excel (.xls/.xlsx)</strong>. O sistema{' '}
+              <strong>detecta o formato, lê o conteúdo, nomeia automaticamente</strong>, classifica pela{' '}
               <strong>área do Direito</strong> e gera um resumo — separado da <strong>Biblioteca Dados Clientes</strong>.
             </p>
           </div>
@@ -710,7 +713,7 @@ export function LegalTextsView({
               ) : (
                 <>
                   <Upload className="w-4 h-4" />
-                  Enviar PDFs
+                  Enviar arquivos
                 </>
               )}
             </button>
@@ -1010,13 +1013,15 @@ export function LegalTextsView({
                 <div className="rounded-xl bg-blue-50 border border-blue-200 px-4 py-3 text-xs text-blue-900 flex items-center gap-2.5">
                   <Loader2 className="w-4 h-4 animate-spin text-blue-700 shrink-0" />
                   <span>
-                    Lendo e identificando o PDF automaticamente... Assim que terminar, o título, a área e o resumo aparecem aqui.
+                    Lendo e identificando o {getFileFormatLabel(readerItem.fileName, readerItem.mimeType)} automaticamente... Assim que terminar, o título, a área e o resumo aparecem aqui.
                   </span>
                 </div>
-              ) : readerItem.fileName && readerItem.content.trim() === 'Aguardando leitura automática do PDF...' ? (
+              ) : readerItem.fileName &&
+                (readerItem.content.trim() === 'Aguardando leitura automática do PDF...' ||
+                  readerItem.content.trim() === 'Aguardando leitura automática do arquivo...') ? (
                 <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3.5 text-xs text-amber-950 space-y-2.5">
                   <p className="leading-relaxed">
-                    A leitura automática deste PDF ainda não foi concluída. Você pode tentar identificar novamente agora ou abrir o PDF original.
+                    A leitura automática deste arquivo ({getFileFormatLabel(readerItem.fileName, readerItem.mimeType)}) ainda não foi concluída. Você pode tentar identificar novamente agora ou abrir o arquivo original.
                   </p>
                   <button
                     type="button"
