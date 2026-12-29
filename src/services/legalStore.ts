@@ -398,6 +398,7 @@ export async function updateCaseDetails(
   existingInstallments: Installment[],
   regenerateSchedule: boolean,
   customSchedule?: CustomInstallmentDraft[],
+  nextChecklist?: ClientDocChecklistItem[],
 ): Promise<void> {
   const cleanName = sanitizeString(draft.clientName, SCHEMA_LIMITS.MAX_CLIENT_NAME);
   const cleanProcessNumber = sanitizeString(draft.processNumber, SCHEMA_LIMITS.MAX_PROCESS_NUMBER);
@@ -433,6 +434,7 @@ export async function updateCaseDetails(
     installmentCount: Math.max(0, Math.min(SCHEMA_LIMITS.MAX_INSTALLMENTS, Math.round(draft.installmentCount))),
     status: draft.status,
     notes: sanitizeString(draft.notes, SCHEMA_LIMITS.MAX_NOTES),
+    ...(nextChecklist ? { docChecklist: sanitizeChecklistItems(nextChecklist) } : {}),
     updatedAt: serverTimestamp(),
   });
 
@@ -625,6 +627,25 @@ export async function updateCaseDocChecklist(
       updatedAt: serverTimestamp(),
     });
     return clean;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cases/${caseId}`);
+  }
+}
+
+export async function updateCaseActionTypeAndChecklist(
+  caseId: string,
+  actionType: string,
+  checklist: ClientDocChecklistItem[],
+): Promise<{ actionType: string; docChecklist: ClientDocChecklistItem[] }> {
+  const cleanAction = sanitizeString(actionType || '', SCHEMA_LIMITS.MAX_ACTION_TYPE);
+  const cleanChecklist = sanitizeChecklistItems(checklist);
+  try {
+    await updateDoc(doc(db, 'cases', caseId), {
+      actionType: cleanAction,
+      docChecklist: cleanChecklist,
+      updatedAt: serverTimestamp(),
+    });
+    return { actionType: cleanAction, docChecklist: cleanChecklist };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `cases/${caseId}`);
   }

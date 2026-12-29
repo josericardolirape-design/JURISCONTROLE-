@@ -151,3 +151,71 @@ export function findMatchingLibraryDoc(
   }
   return null;
 }
+
+const LEGACY_CHECKLIST_IDS = new Set([
+  'doc_rg_cpf_cnh',
+  'doc_residencia',
+  'doc_estado_civil',
+  'doc_procuracao',
+  'doc_contrato',
+  'doc_hipossuficiencia',
+  'doc_renda',
+  'doc_provas',
+  'doc_processos_ant',
+]);
+
+export function isLegacyGenericChecklist(items?: ClientDocChecklistItem[]): boolean {
+  if (!Array.isArray(items) || items.length === 0) return false;
+  const legacyCount = items.filter((item) => LEGACY_CHECKLIST_IDS.has(item.id)).length;
+  return legacyCount >= 3;
+}
+
+function labelsReferToSameDoc(existingLabel: string, targetLabel: string): boolean {
+  const a = normalizeForMatch(existingLabel);
+  const b = normalizeForMatch(targetLabel);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  for (const rule of HINT_RULES) {
+    const aMatches = rule.itemTokens.some((tok) => a.includes(tok));
+    const bMatches = rule.itemTokens.some((tok) => b.includes(tok));
+    if (aMatches && bMatches) return true;
+  }
+  return false;
+}
+
+export function mergeActionChecklistPreservingReceived(
+  existing: ClientDocChecklistItem[] | undefined,
+  causeType: CauseType,
+  actionType?: string,
+): ClientDocChecklistItem[] {
+  const next = buildChecklistForAction(causeType, actionType);
+  if (!Array.isArray(existing) || existing.length === 0) {
+    return next;
+  }
+
+  const receivedOld = existing.filter((item) => item.received);
+  const matchedOldIds = new Set<string>();
+
+  const merged = next.map((target) => {
+    const match = receivedOld.find(
+      (old) =>
+        !matchedOldIds.has(old.id) &&
+        (old.id === target.id || labelsReferToSameDoc(old.label, target.label)),
+    );
+    if (match) {
+      matchedOldIds.add(match.id);
+      return { ...target, received: true };
+    }
+    return target;
+  });
+
+  // Preserva documentos já marcados como recebidos que não existem no novo checklist padrão
+  for (const old of receivedOld) {
+    if (matchedOldIds.has(old.id)) continue;
+    if (merged.length >= SCHEMA_LIMITS.MAX_CHECKLIST_ITEMS) break;
+    merged.push({ ...old, received: true });
+  }
+
+  return sanitizeChecklistItems(merged);
+}
+

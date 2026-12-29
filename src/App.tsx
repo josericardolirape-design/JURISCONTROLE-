@@ -67,6 +67,7 @@ import {
   saveUserPreferences,
   toggleInstallmentPaid,
   toggleLegalTextFavorite,
+  updateCaseActionTypeAndChecklist,
   updateCaseAudioDriveLink,
   updateCaseAudioTitle,
   updateCaseDetails,
@@ -334,6 +335,7 @@ export default function App() {
     draft: CaseFormDraft,
     regenerateSchedule: boolean,
     customSchedule: CustomInstallmentDraft[],
+    nextChecklist?: ClientDocChecklistItem[],
   ) {
     if (!user) return;
     setSaving(true);
@@ -347,8 +349,13 @@ export default function App() {
           editingInstallments,
           regenerateSchedule,
           customSchedule,
+          nextChecklist,
         );
-        showToast('Processo atualizado com sucesso.');
+        showToast(
+          nextChecklist
+            ? 'Processo e checklist da inicial atualizados.'
+            : 'Processo atualizado com sucesso.',
+        );
       } else {
         await createCaseWithInstallments(user.uid, draft, customSchedule);
         showToast('Processo e parcelas cadastrados.');
@@ -464,6 +471,29 @@ export default function App() {
     } catch (err) {
       console.error(err);
       setDataError('Não foi possível salvar o checklist de documentos.');
+      throw err;
+    }
+  }
+
+  async function handleApplyActionToCase(
+    caseId: string,
+    actionType: string,
+    checklist: ClientDocChecklistItem[],
+  ) {
+    if (!user) return;
+    try {
+      const saved = await updateCaseActionTypeAndChecklist(caseId, actionType, checklist);
+      setCases((prev) =>
+        prev.map((c) =>
+          c.id === caseId
+            ? { ...c, actionType: saved.actionType, docChecklist: saved.docChecklist }
+            : c,
+        ),
+      );
+      showToast('Ação específica e checklist da inicial atualizados.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível atualizar a ação específica deste processo.');
       throw err;
     }
   }
@@ -1835,6 +1865,7 @@ export default function App() {
           onUnassignDocument={handleUnassignDocument}
           onDeleteDocument={handleDeleteDocument}
           onSaveDocChecklist={handleSaveDocChecklist}
+          onApplyActionType={handleApplyActionToCase}
           onSaveLinkedTemplates={handleSaveLinkedTemplates}
           onOpenLibrary={() => setView('biblioteca')}
           onOpenAcervo={() => setView('acervo')}

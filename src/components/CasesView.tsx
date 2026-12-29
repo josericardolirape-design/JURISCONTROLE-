@@ -48,7 +48,12 @@ interface CasesViewProps {
   onOpenScanner: () => void;
 }
 
-type QuickStatusFilter = 'Todos' | 'Incompletos' | 'Com atraso' | (typeof CASE_STATUSES)[number];
+type QuickStatusFilter =
+  | 'Todos'
+  | 'Incompletos'
+  | 'Sem ação'
+  | 'Com atraso'
+  | (typeof CASE_STATUSES)[number];
 
 function onlyDigits(value: string): string {
   return value.replace(/\D/g, '');
@@ -131,6 +136,11 @@ export function CasesView({
     return count;
   }, [missingByCase]);
 
+  const missingActionCount = useMemo(
+    () => cases.filter((c) => c.status !== 'Encerrado' && !c.actionType?.trim()).length,
+    [cases],
+  );
+
   const audioCountByCase = useMemo(() => {
     const map = new Map<string, number>();
     for (const a of caseAudios) {
@@ -160,6 +170,8 @@ export function CasesView({
       if (statusFilter === 'Incompletos') {
         const missing = missingByCase.get(c.id) ?? [];
         if (missing.length === 0) return false;
+      } else if (statusFilter === 'Sem ação') {
+        if (c.status === 'Encerrado' || Boolean(c.actionType?.trim())) return false;
       } else if (statusFilter === 'Com atraso') {
         const st = statsByCase.get(c.id);
         if (!st || st.overdueCount === 0) return false;
@@ -229,6 +241,9 @@ export function CasesView({
     { id: 'Todos', label: 'Todos', count: cases.length },
     ...(incompleteCaseCount > 0
       ? [{ id: 'Incompletos' as QuickStatusFilter, label: 'Incompletos', count: incompleteCaseCount }]
+      : []),
+    ...(missingActionCount > 0
+      ? [{ id: 'Sem ação' as QuickStatusFilter, label: 'Sem ação', count: missingActionCount }]
       : []),
     ...(overdueCaseCount > 0
       ? [{ id: 'Com atraso' as QuickStatusFilter, label: 'Com atraso', count: overdueCaseCount }]
@@ -343,7 +358,9 @@ export function CasesView({
                         className={`font-mono ml-1 tabular-nums ${
                           item.id === 'Com atraso' || item.id === 'Incompletos'
                             ? 'text-red-700'
-                            : 'opacity-70'
+                            : item.id === 'Sem ação'
+                              ? 'text-amber-700'
+                              : 'opacity-70'
                         }`}
                       >
                         {item.count}
@@ -487,6 +504,11 @@ export function CasesView({
                                 <span className="text-xs font-mono text-slate-600">
                                   {c.courtCode}
                                 </span>
+                                {c.status !== 'Encerrado' && !c.actionType?.trim() && (
+                                  <span className="ml-1.5 text-[11px] font-medium text-amber-700">
+                                    · Sem ação
+                                  </span>
+                                )}
                               </p>
                               <div className="flex items-center gap-1.5 mt-0.5">
                                 <span className="text-xs font-mono text-slate-500 tabular-nums truncate max-w-[220px]">
@@ -653,6 +675,9 @@ export function CasesView({
                             </p>
                             <p className="text-xs text-slate-500 mt-0.5">
                               {c.causeType} · {c.courtCode} · {c.status}
+                              {c.status !== 'Encerrado' && !c.actionType?.trim() && (
+                                <span className="text-amber-700 font-medium"> · Sem ação</span>
+                              )}
                             </p>
                           </div>
                           {st.overdueCount > 0 ? (

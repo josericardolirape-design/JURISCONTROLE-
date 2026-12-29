@@ -15,7 +15,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { getChecklistProgress } from '../lib/docChecklist';
+import {
+  getChecklistProgress,
+  isLegacyGenericChecklist,
+  mergeActionChecklistPreservingReceived,
+} from '../lib/docChecklist';
+import { getActionsForCause, getDefaultActionForCause } from '../lib/tjpeActions';
 import {
   buildWhatsAppUrl,
   classifyAlert,
@@ -30,18 +35,19 @@ import {
   parseCurrencyInput,
   safeExternalUrl,
 } from '../lib/legalUtils';
-import type {
-  CaseAudio,
-  CaseDetailMode,
-  CaseDocument,
-  CaseNote,
-  ClientDocChecklistItem,
-  Colleague,
-  Installment,
-  InstallmentSplit,
-  LegalCase,
-  LegalText,
-  UserPreference,
+import {
+  SCHEMA_LIMITS,
+  type CaseAudio,
+  type CaseDetailMode,
+  type CaseDocument,
+  type CaseNote,
+  type ClientDocChecklistItem,
+  type Colleague,
+  type Installment,
+  type InstallmentSplit,
+  type LegalCase,
+  type LegalText,
+  type UserPreference,
 } from '../types/legal';
 import {
   CaseAudioPanel,
@@ -117,6 +123,11 @@ interface CaseDetailModalProps {
   onUnassignDocument: (doc: CaseDocument) => Promise<void>;
   onDeleteDocument: (doc: CaseDocument) => Promise<void>;
   onSaveDocChecklist: (caseId: string, next: ClientDocChecklistItem[]) => Promise<void>;
+  onApplyActionType?: (
+    caseId: string,
+    actionType: string,
+    nextChecklist: ClientDocChecklistItem[],
+  ) => Promise<void>;
   onSaveLinkedTemplates?: (caseId: string, templateIds: string[]) => Promise<void>;
   onOpenLibrary: () => void;
   onOpenAcervo?: () => void;
@@ -157,6 +168,7 @@ export function CaseDetailModal({
   onUnassignDocument,
   onDeleteDocument,
   onSaveDocChecklist,
+  onApplyActionType,
   onSaveLinkedTemplates,
   onOpenLibrary,
   onOpenAcervo,
@@ -168,12 +180,22 @@ export function CaseDetailModal({
   const audioPanelRef = useRef<CaseAudioPanelHandle | null>(null);
   const [showChecklist, setShowChecklist] = useState(false);
   const [quickPreviewDoc, setQuickPreviewDoc] = useState<CaseDocument | null>(null);
+  const [quickAction, setQuickAction] = useState<string>(
+    () => legalCase.actionType?.trim() || getDefaultActionForCause(legalCase.causeType),
+  );
+  const [quickActionCustom, setQuickActionCustom] = useState('');
+  const [applyingAction, setApplyingAction] = useState(false);
   const [recState, setRecState] = useState<AudioRecordingState>({
     recording: false,
     elapsedSec: 0,
     saving: false,
     autoTranscribe: true,
   });
+
+  useEffect(() => {
+    setQuickAction(legalCase.actionType?.trim() || getDefaultActionForCause(legalCase.causeType));
+    setQuickActionCustom('');
+  }, [legalCase.id, legalCase.actionType, legalCase.causeType]);
 
   useEffect(() => {
     if (autoFocusSection && mode === 'processo') {
@@ -222,6 +244,32 @@ export function CaseDetailModal({
   );
   const processLink = safeExternalUrl(legalCase.processUrl);
   const isLocked = legalCase.status === 'Encerrado';
+  const causeActions = getActionsForCause(legalCase.causeType);
+  const hasLegacyChecklist = isLegacyGenericChecklist(legalCase.docChecklist);
+  const needsActionUpgrade =
+    !isLocked &&
+    Boolean(onApplyActionType) &&
+    (!legalCase.actionType?.trim() || hasLegacyChecklist);
+
+  async function handleQuickApplyAction() {
+    if (!onApplyActionType) return;
+    const chosen = (quickAction === '__custom__' ? quickActionCustom : quickAction)
+      .trim()
+      .slice(0, SCHEMA_LIMITS.MAX_ACTION_TYPE);
+    if (!chosen) return;
+    setApplyingAction(true);
+    try {
+      const merged = mergeActionChecklistPreservingReceived(
+        legalCase.docChecklist,
+        legalCase.causeType,
+        chosen,
+      );
+      await onApplyActionType(legalCase.id, chosen, merged);
+      setShowChecklist(true);
+    } finally {
+      setApplyingAction(false);
+    }
+  }
 
   async function copyText(key: string, text: string) {
     try {
@@ -675,6 +723,69 @@ export function CaseDetailModal({
                   </dd>
                 </div>
               </dl>
+
+              {needsActionUpgrade && (
+                <div className="no-print rounded-xl bg-amber-50 border border-amber-200 p-3.5 space-y-2.5">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-amber-950">
+                      {!legalCase.actionType?.trim()
+                        ? 'Processo antigo sem ação específica (TJPE / PJe)'
+                        : 'Checklist antigo detectado neste processo'}
+                    </p>
+                    <p className="text-[11px] text-amber-900 leading-relaxed">
+                      Escolha a ação específica abaixo para atualizar o cadastro e substituir o checklist antigo (itens já marcados como recebidos serão mantidos).
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    <select
+                      value={
+                        quickAction === '__custom__' || causeActions.some((a) => a.label === quickAction)
+                          ? quickAction
+                          : '__custom__'
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setQuickAction(val);
+                        if (val !== '__custom__') setQuickActionCustom('');
+                      }}
+                      aria-label="Selecionar ação específica TJPE / PJe"
+                      className="w-full min-h-[38px] px-2.5 py-1.5 text-xs bg-white border border-amber-300 rounded-lg focus:outline-none focus:border-blue-600"
+                    >
+                      {causeActions.map((act) => (
+                        <option key={act.id} value={act.label}>
+                          {act.label}
+                        </option>
+                      ))}
+                      <option value="__custom__">Outra ação (digitar livremente)</option>
+                    </select>
+                    {(quickAction === '__custom__' || !causeActions.some((a) => a.label === quickAction)) && (
+                      <input
+                        type="text"
+                        maxLength={SCHEMA_LIMITS.MAX_ACTION_TYPE}
+                        value={quickAction === '__custom__' ? quickActionCustom : quickAction}
+                        onChange={(e) => {
+                          setQuickAction('__custom__');
+                          setQuickActionCustom(e.target.value);
+                        }}
+                        placeholder="Digite o nome específico da ação..."
+                        className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white border border-amber-300 rounded-lg focus:outline-none focus:border-blue-600"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      disabled={
+                        applyingAction ||
+                        (quickAction === '__custom__' ? !quickActionCustom.trim() : !quickAction.trim())
+                      }
+                      onClick={() => void handleQuickApplyAction()}
+                      className="btn-primary-3d w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <FileCheck2 className="w-3.5 h-3.5" />
+                      {applyingAction ? 'Atualizando...' : 'Aplicar ação e atualizar checklist'}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {showChecklist && (
                 <div className="no-print">

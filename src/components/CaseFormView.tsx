@@ -29,6 +29,10 @@ import {
   safeExternalUrl,
 } from '../lib/legalUtils';
 import {
+  isLegacyGenericChecklist,
+  mergeActionChecklistPreservingReceived,
+} from '../lib/docChecklist';
+import {
   findActionDef,
   getActionsForCause,
   getDefaultActionForCause,
@@ -41,6 +45,7 @@ import {
   type CaseFormDraft,
   type CaseStatus,
   type CauseType,
+  type ClientDocChecklistItem,
   type ClientPhone,
   type Colleague,
   type CustomInstallmentDraft,
@@ -64,6 +69,7 @@ interface CaseFormViewProps {
     draft: CaseFormDraft,
     regenerateSchedule: boolean,
     customSchedule: CustomInstallmentDraft[],
+    nextChecklist?: ClientDocChecklistItem[],
   ) => Promise<void>;
 }
 
@@ -164,6 +170,13 @@ export function CaseFormView({
   const [defaultSplitEnabled, setDefaultSplitEnabled] = useState(false);
   const [defaultSplits, setDefaultSplits] = useState<InstallmentSplit[]>([]);
   const [firstDateLocked, setFirstDateLocked] = useState<boolean>(() => Boolean(editingCase));
+  const [syncChecklist, setSyncChecklist] = useState<boolean>(() =>
+    Boolean(
+      editingCase &&
+        (!editingCase.actionType?.trim() || isLegacyGenericChecklist(editingCase.docChecklist)),
+    ),
+  );
+  const [syncChecklistTouched, setSyncChecklistTouched] = useState(false);
 
   useEffect(() => {
     setDraft(makeInitialDraft(defaultCourt, editingCase, editingInstallments));
@@ -175,6 +188,13 @@ export function CaseFormView({
     setDefaultSplitEnabled(false);
     setDefaultSplits([]);
     setFirstDateLocked(Boolean(editingCase));
+    setSyncChecklist(
+      Boolean(
+        editingCase &&
+          (!editingCase.actionType?.trim() || isLegacyGenericChecklist(editingCase.docChecklist)),
+      ),
+    );
+    setSyncChecklistTouched(false);
   }, [defaultCourt, editingCase, editingInstallments]);
 
   const baseSchedule = useMemo(
@@ -374,7 +394,16 @@ export function CaseFormView({
       }
     }
 
-    await onSubmit(draft, regenerateSchedule, mergedSchedule);
+    const nextChecklist =
+      editingCase && syncChecklist
+        ? mergeActionChecklistPreservingReceived(
+            editingCase.docChecklist,
+            draft.causeType,
+            draft.actionType,
+          )
+        : undefined;
+
+    await onSubmit(draft, regenerateSchedule, mergedSchedule, nextChecklist);
   }
 
   return (
@@ -563,6 +592,9 @@ export function CaseFormView({
                       causeType: nextCause,
                       actionType: getDefaultActionForCause(nextCause),
                     }));
+                    if (editingCase && !syncChecklistTouched) {
+                      setSyncChecklist(true);
+                    }
                   }}
                   className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
                 >
@@ -619,6 +651,9 @@ export function CaseFormView({
                         } else {
                           updateField('actionType', val);
                         }
+                        if (editingCase && !syncChecklistTouched) {
+                          setSyncChecklist(true);
+                        }
                       }}
                       className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
                     >
@@ -648,6 +683,29 @@ export function CaseFormView({
                         (incluindo links para gerar procuração, contrato e declarações em Word).
                       </p>
                     )}
+                    {editingCase &&
+                      (!editingCase.actionType?.trim() ||
+                        isLegacyGenericChecklist(editingCase.docChecklist) ||
+                        draft.causeType !== editingCase.causeType ||
+                        draft.actionType !== editingCase.actionType) && (
+                        <label className="flex items-start gap-2 pt-1.5 text-xs text-amber-950 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={syncChecklist}
+                            onChange={(e) => {
+                              setSyncChecklistTouched(true);
+                              setSyncChecklist(e.target.checked);
+                            }}
+                            className="mt-0.5 w-4 h-4 rounded border-amber-400 text-blue-700 focus:ring-blue-600 shrink-0"
+                          />
+                          <span className="leading-snug">
+                            <strong>Atualizar checklist da inicial para esta ação</strong>
+                            <span className="block text-[11px] text-amber-900">
+                              Substitui o checklist antigo pelo checklist específico acima (itens já marcados como recebidos serão preservados).
+                            </span>
+                          </span>
+                        </label>
+                      )}
                   </div>
                 );
               })()}
