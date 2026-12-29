@@ -14,6 +14,7 @@ export const CAUSE_TYPES = [
 export type CauseType = (typeof CAUSE_TYPES)[number];
 
 export const CASE_STATUSES = [
+  'Inicial',
   'Em andamento',
   'Aguardando audiência',
   'Sentença',

@@ -490,7 +490,8 @@ export function CasesView({
                               </p>
                               <div className="flex items-center gap-1.5 mt-0.5">
                                 <span className="text-xs font-mono text-slate-500 tabular-nums truncate max-w-[220px]">
-                                  {c.processNumber || 'Sem número CNJ'}
+                                  {c.processNumber ||
+                                    (c.status === 'Inicial' ? 'Inicial · sem CNJ' : 'Sem número CNJ')}
                                 </span>
                                 {c.processNumber && (
                                   <button

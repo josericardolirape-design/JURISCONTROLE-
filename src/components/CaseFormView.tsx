@@ -12,7 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
-  addMonthsIso,
+  addDaysIso,
   buildInstallmentSchedule,
   COURT_OPTIONS,
   formatCnjNumber,
@@ -93,7 +93,8 @@ function makeInitialDraft(
       downPaymentDate: editingCase.downPaymentDate || today,
       downPaymentPaid: editingCase.downPaymentPaid,
       installmentCount: editingCase.installmentCount,
-      firstInstallmentDate: firstParc?.dueDate || addMonthsIso(today, 1),
+      firstInstallmentDate:
+        firstParc?.dueDate || addDaysIso(editingCase.downPaymentDate || today, 30),
       scheduleInterval: 'mensal',
       status: editingCase.status,
       notes: editingCase.notes,
@@ -118,7 +119,7 @@ function makeInitialDraft(
     downPaymentDate: today,
     downPaymentPaid: true,
     installmentCount: 6,
-    firstInstallmentDate: addMonthsIso(today, 1),
+    firstInstallmentDate: addDaysIso(today, 30),
     scheduleInterval: 'mensal',
     status: 'Em andamento',
     notes: '',
@@ -155,6 +156,7 @@ export function CaseFormView({
   // Rateio padrão para aplicar a todas as parcelas em 1 clique
   const [defaultSplitEnabled, setDefaultSplitEnabled] = useState(false);
   const [defaultSplits, setDefaultSplits] = useState<InstallmentSplit[]>([]);
+  const [firstDateLocked, setFirstDateLocked] = useState<boolean>(() => Boolean(editingCase));
 
   useEffect(() => {
     setDraft(makeInitialDraft(defaultCourt, editingCase, editingInstallments));
@@ -165,6 +167,7 @@ export function CaseFormView({
     setExpandedSplitKey(null);
     setDefaultSplitEnabled(false);
     setDefaultSplits([]);
+    setFirstDateLocked(Boolean(editingCase));
   }, [defaultCourt, editingCase, editingInstallments]);
 
   const baseSchedule = useMemo(
@@ -572,6 +575,11 @@ export function CaseFormView({
                     </option>
                   ))}
                 </select>
+                {draft.status === 'Inicial' && (
+                  <p className="mt-1 text-[11px] text-blue-700">
+                    Fase inicial: o número do processo (CNJ) pode ficar em branco e ser preenchido quando sair.
+                  </p>
+                )}
                 {draft.status === 'Encerrado' && (
                   <p className="mt-1 text-[11px] text-amber-700">
                     Atenção: após salvar como Encerrado, o registro ficará bloqueado para edição.
@@ -701,7 +709,20 @@ export function CaseFormView({
                 <input
                   type="date"
                   value={draft.downPaymentDate}
-                  onChange={(e) => updateField('downPaymentDate', e.target.value)}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setDraft((prev) => ({
+                      ...prev,
+                      downPaymentDate: nextDate,
+                      firstInstallmentDate:
+                        !firstDateLocked && /^\d{4}-\d{2}-\d{2}$/.test(nextDate)
+                          ? addDaysIso(nextDate, 30)
+                          : prev.firstInstallmentDate,
+                    }));
+                    if (!firstDateLocked && /^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+                      setCustomDates({});
+                    }
+                  }}
                   className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
                 />
               </div>
@@ -758,20 +779,36 @@ export function CaseFormView({
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Vencimento da 1ª parcela
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 sm:max-w-xs mb-1.5">
+                  <label className="text-xs font-medium text-slate-700">
+                    Vencimento da 1ª parcela
+                  </label>
+                  {/^\d{4}-\d{2}-\d{2}$/.test(draft.downPaymentDate) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateField('firstInstallmentDate', addDaysIso(draft.downPaymentDate, 30));
+                        setFirstDateLocked(false);
+                        setCustomDates({});
+                      }}
+                      className="text-[11px] font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      +30 dias após o sinal
+                    </button>
+                  )}
+                </div>
                 <input
                   type="date"
                   value={draft.firstInstallmentDate}
                   onChange={(e) => {
                     updateField('firstInstallmentDate', e.target.value);
+                    setFirstDateLocked(true);
                     setCustomDates({});
                   }}
                   className="w-full sm:max-w-xs min-h-[44px] px-3.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
                 />
                 <p className="mt-1 text-[11px] text-slate-500">
-                  As datas já vêm pré-agendadas conforme a periodicidade (padrão a cada 30 dias) e podem ser alteradas em cada bloco abaixo.
+                  Por padrão, vence 30 dias após a data do sinal/entrada (e pode ser ajustada aqui ou em cada bloco abaixo).
                 </p>
               </div>
 

@@ -560,9 +560,14 @@ export function CaseDetailModal({
                 <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3">
                   <dt className="text-slate-500">Processo (CNJ)</dt>
                   <dd className="flex items-center gap-2 font-mono text-xs text-slate-900 tabular-nums break-all">
-                    {legalCase.processNumber || (
-                      <span className="text-xs font-sans text-red-700">Não informado</span>
-                    )}
+                    {legalCase.processNumber ||
+                      (legalCase.status === 'Inicial' ? (
+                        <span className="text-xs font-sans text-slate-600">
+                          Fase inicial (aguardando número)
+                        </span>
+                      ) : (
+                        <span className="text-xs font-sans text-red-700">Não informado</span>
+                      ))}
                     {legalCase.processNumber && (
                       <button
                         type="button"

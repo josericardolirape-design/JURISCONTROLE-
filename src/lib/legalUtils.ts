@@ -566,7 +566,7 @@ export function getCaseMissingFields(
   legalCase: Pick<
     LegalCase,
     'clientCpf' | 'clientPhone' | 'clientPhones' | 'clientAddress' | 'processNumber' | 'feeTotal'
-  >,
+  > & { status?: LegalCase['status'] },
 ): string[] {
   const missing: string[] = [];
   const cpf = (legalCase.clientCpf || '').trim();
@@ -579,7 +579,7 @@ export function getCaseMissingFields(
   if ((legalCase.clientAddress || '').trim().length < 5) {
     missing.push('Endereço');
   }
-  if (!(legalCase.processNumber || '').trim()) {
+  if (legalCase.status !== 'Inicial' && !(legalCase.processNumber || '').trim()) {
     missing.push('Nº CNJ');
   }
   if (!Number.isFinite(legalCase.feeTotal) || legalCase.feeTotal <= 0) {

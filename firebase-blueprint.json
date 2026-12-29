@@ -101,6 +101,7 @@
         "status": {
           "type": "string",
           "enum": [
+            "Inicial",
             "Em andamento",
             "Aguardando audiência",
             "Sentença",

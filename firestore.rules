@@ -61,6 +61,7 @@ service cloud.firestore {
 
     function isValidCaseStatus(val) {
       return val is string && val in [
+        'Inicial',
         'Em andamento',
         'Aguardando audiência',
         'Sentença',
