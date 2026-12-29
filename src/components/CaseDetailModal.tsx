@@ -40,6 +40,7 @@ import type {
   Installment,
   InstallmentSplit,
   LegalCase,
+  LegalText,
   UserPreference,
 } from '../types/legal';
 import {
@@ -63,6 +64,7 @@ interface CaseDetailModalProps {
   caseNotes: CaseNote[];
   caseAudios: CaseAudio[];
   caseDocuments: CaseDocument[];
+  legalTexts?: LegalText[];
   uploadingDriveDocIds: string[];
   alertDaysAhead: number;
   onClose: () => void;
@@ -115,7 +117,10 @@ interface CaseDetailModalProps {
   onUnassignDocument: (doc: CaseDocument) => Promise<void>;
   onDeleteDocument: (doc: CaseDocument) => Promise<void>;
   onSaveDocChecklist: (caseId: string, next: ClientDocChecklistItem[]) => Promise<void>;
+  onSaveLinkedTemplates?: (caseId: string, templateIds: string[]) => Promise<void>;
   onOpenLibrary: () => void;
+  onOpenAcervo?: () => void;
+  onNotify?: (msg: string) => void;
   onOpenColleaguesModal: () => void;
 }
 
@@ -128,6 +133,7 @@ export function CaseDetailModal({
   caseNotes,
   caseAudios,
   caseDocuments,
+  legalTexts = [],
   uploadingDriveDocIds,
   alertDaysAhead,
   onClose,
@@ -151,7 +157,10 @@ export function CaseDetailModal({
   onUnassignDocument,
   onDeleteDocument,
   onSaveDocChecklist,
+  onSaveLinkedTemplates,
   onOpenLibrary,
+  onOpenAcervo,
+  onNotify,
   onOpenColleaguesModal,
 }: CaseDetailModalProps) {
   const audiosSectionRef = useRef<HTMLDivElement | null>(null);
@@ -200,7 +209,11 @@ export function CaseDetailModal({
   const received = sorted.filter((i) => i.paid).reduce((s, i) => s + i.amount, 0);
   const pending = sorted.filter((i) => !i.paid).reduce((s, i) => s + i.amount, 0);
   const missingFields = getCaseMissingFields(legalCase);
-  const checklistProgress = getChecklistProgress(legalCase.docChecklist);
+  const checklistProgress = getChecklistProgress(
+    legalCase.docChecklist,
+    legalCase.causeType,
+    legalCase.actionType,
+  );
   const phones = getCasePhones(legalCase);
   const whatsappPhone = getWhatsappPhone(legalCase);
   const whatsappUrl = buildWhatsAppUrl(
@@ -314,7 +327,10 @@ export function CaseDetailModal({
               <p className="text-xs text-slate-500 mt-0.5">
                 {mode === 'financeiro' ? 'Departamento Financeiro' : 'Departamento de Processos'}
                 {' · '}
-                {legalCase.causeType} · {legalCase.courtCode} · {legalCase.status}
+                {legalCase.causeType}
+                {legalCase.actionType ? ` (${legalCase.actionType})` : ''}
+                {' · '}
+                {legalCase.courtCode} · {legalCase.status}
               </p>
             </div>
             <button
@@ -585,9 +601,12 @@ export function CaseDetailModal({
                   </dd>
                 </div>
                 <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3">
-                  <dt className="text-slate-500">Tipo / Tribunal / Status</dt>
+                  <dt className="text-slate-500">Causa / Ação / Tribunal</dt>
                   <dd className="text-xs text-slate-900 sm:text-right">
-                    {legalCase.causeType} · {legalCase.courtCode} · {legalCase.status}
+                    {legalCase.causeType}
+                    {legalCase.actionType ? ` — ${legalCase.actionType}` : ''}
+                    {' · '}
+                    {legalCase.courtCode} · {legalCase.status}
                   </dd>
                 </div>
 
@@ -660,12 +679,31 @@ export function CaseDetailModal({
               {showChecklist && (
                 <div className="no-print">
                   <ClientDocChecklistPanel
+                    legalCase={legalCase}
                     causeType={legalCase.causeType}
+                    actionType={legalCase.actionType}
+                    installments={sorted}
+                    preferences={preferences}
+                    legalTexts={legalTexts}
                     savedChecklist={legalCase.docChecklist}
                     linkedDocuments={caseDocuments}
                     isLocked={isLocked}
                     onSaveChecklist={(next) => onSaveDocChecklist(legalCase.id, next)}
+                    onSaveLinkedTemplates={
+                      onSaveLinkedTemplates
+                        ? (ids) => onSaveLinkedTemplates(legalCase.id, ids)
+                        : undefined
+                    }
                     onPreviewDocument={setQuickPreviewDoc}
+                    onOpenAcervo={
+                      onOpenAcervo
+                        ? () => {
+                            onClose();
+                            onOpenAcervo();
+                          }
+                        : undefined
+                    }
+                    onNotify={onNotify}
                   />
                 </div>
               )}

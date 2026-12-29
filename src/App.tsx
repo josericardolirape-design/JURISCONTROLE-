@@ -22,6 +22,7 @@ import { FinanceView } from './components/FinanceView';
 import { LegalTextsView } from './components/LegalTextsView';
 import { LibraryView } from './components/LibraryView';
 import { LoginView } from './components/LoginView';
+import { PrintChrome } from './components/PrintChrome';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsView } from './components/SettingsView';
 import {
@@ -70,6 +71,7 @@ import {
   updateCaseAudioTitle,
   updateCaseDetails,
   updateCaseDocChecklist,
+  updateCaseLinkedTemplates,
   updateCaseDocumentAnalysis,
   updateCaseDocumentDriveLink,
   updateCaseNote,
@@ -96,6 +98,7 @@ import type {
   InstallmentSplit,
   LegalCase,
   LegalText,
+  PrintSettings,
   UserPreference,
 } from './types/legal';
 
@@ -461,6 +464,21 @@ export default function App() {
     } catch (err) {
       console.error(err);
       setDataError('Não foi possível salvar o checklist de documentos.');
+      throw err;
+    }
+  }
+
+  async function handleSaveLinkedTemplates(caseId: string, templateIds: string[]) {
+    if (!user) return;
+    try {
+      const saved = await updateCaseLinkedTemplates(caseId, templateIds);
+      setCases((prev) =>
+        prev.map((c) => (c.id === caseId ? { ...c, linkedTemplateIds: saved } : c)),
+      );
+      showToast('Modelos do Acervo atualizados neste processo.');
+    } catch (err) {
+      console.error(err);
+      setDataError('Não foi possível atualizar os modelos vinculados.');
       throw err;
     }
   }
@@ -1365,6 +1383,7 @@ export default function App() {
     oabNumber: string;
     alertDaysAhead: number;
     defaultCourt: string;
+    printSettings?: PrintSettings;
   }) {
     if (!user) return;
     setSaving(true);
@@ -1584,6 +1603,25 @@ export default function App() {
           </header>
 
           {/* Área de trabalho */}
+          <PrintChrome
+            preferences={preferences}
+            moduleLabel={
+              selectedCase
+                ? 'Dossiê do Processo'
+                : view === 'financeiro'
+                  ? 'Financeiro'
+                  : view === 'clientes'
+                    ? 'Cadastro de Clientes'
+                    : view === 'config'
+                      ? 'Teste de Impressão'
+                      : 'Processos'
+            }
+            referenceLabel={
+              selectedCase
+                ? `${selectedCase.clientName}${selectedCase.processNumber ? ` (${selectedCase.processNumber})` : ''}`
+                : pageHeading
+            }
+          />
           <main className="print-main-container flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-24 lg:pb-10">
           {dataError && (
             <div className="mb-5 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 flex items-center justify-between gap-3">
@@ -1630,11 +1668,17 @@ export default function App() {
                 <ClientsView
                   cases={cases}
                   caseDocuments={caseDocuments}
+                  installments={installments}
+                  preferences={preferences}
+                  legalTexts={legalTexts}
                   onEditCase={openEditCaseForm}
                   onSelectCase={(c) => openCaseDetail(c, 'processo', null)}
                   onNewClient={openNewCaseForm}
                   onOpenScanner={(caseId) => openScanner(caseId)}
                   onSaveDocChecklist={handleSaveDocChecklist}
+                  onSaveLinkedTemplates={handleSaveLinkedTemplates}
+                  onOpenAcervo={() => setView('acervo')}
+                  onNotify={showToast}
                 />
               )}
 
@@ -1761,6 +1805,7 @@ export default function App() {
           caseNotes={selectedNotes}
           caseAudios={selectedAudios}
           caseDocuments={selectedDocuments}
+          legalTexts={legalTexts}
           uploadingDriveDocIds={uploadingDriveDocIds}
           alertDaysAhead={alertDaysAhead}
           autoFocusSection={focusSectionOnOpen}
@@ -1790,7 +1835,10 @@ export default function App() {
           onUnassignDocument={handleUnassignDocument}
           onDeleteDocument={handleDeleteDocument}
           onSaveDocChecklist={handleSaveDocChecklist}
+          onSaveLinkedTemplates={handleSaveLinkedTemplates}
           onOpenLibrary={() => setView('biblioteca')}
+          onOpenAcervo={() => setView('acervo')}
+          onNotify={showToast}
           onOpenColleaguesModal={() => setColleaguesModalOpen(true)}
         />
       )}

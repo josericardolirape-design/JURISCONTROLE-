@@ -4,6 +4,10 @@ import {
   type CauseType,
   type ClientDocChecklistItem,
 } from '../types/legal';
+import {
+  buildChecklistForAction,
+  TJPE_ACTIONS_BY_CAUSE,
+} from './tjpeActions';
 
 export const DEFAULT_LEGAL_DOC_CHECKLIST: ReadonlyArray<{
   id: string;
@@ -35,61 +39,29 @@ export const DEFAULT_LEGAL_DOC_CHECKLIST: ReadonlyArray<{
 
 export const AREA_EXTRA_DOCS: Partial<
   Record<CauseType, ReadonlyArray<{ id: string; label: string; required: boolean }>>
-> = {
-  Criminal: [
-    { id: 'ext_crim_bo', label: 'Boletim de Ocorrência (B.O.) / Inquérito', required: true },
-    { id: 'ext_crim_intimacao', label: 'Intimação, denúncia ou mandado recebido', required: true },
-    { id: 'ext_crim_testemunhas', label: 'Dados de testemunhas (nome, telefone e endereço)', required: false },
-  ],
-  Trabalhista: [
-    { id: 'ext_trab_ctps', label: 'CTPS (digital ou física)', required: true },
-    { id: 'ext_trab_trct', label: 'TRCT e aviso prévio', required: false },
-    { id: 'ext_trab_fgts', label: 'Extrato do FGTS e holerites', required: true },
-  ],
-  Família: [
-    { id: 'ext_fam_filhos', label: 'Certidão de nascimento dos filhos', required: true },
-    { id: 'ext_fam_bens', label: 'Relação de bens / escrituras e veículos', required: false },
-    { id: 'ext_fam_despesas', label: 'Comprovantes de despesas dos filhos / família', required: false },
-  ],
-  Previdenciário: [
-    { id: 'ext_prev_cnis', label: 'Extrato CNIS atualizado (Meu INSS)', required: true },
-    { id: 'ext_prev_carta', label: 'Carta de indeferimento ou concessão do INSS', required: false },
-    { id: 'ext_prev_laudos', label: 'Laudos, atestados e exames médicos', required: true },
-  ],
-  Cível: [
-    { id: 'ext_civ_contrato', label: 'Contrato ou termo objeto da ação', required: true },
-    { id: 'ext_civ_comprov', label: 'Comprovantes de pagamento / notas fiscais', required: false },
-  ],
-  Consumidor: [
-    { id: 'ext_cons_nf', label: 'Nota fiscal, fatura ou comprovante da compra', required: true },
-    { id: 'ext_cons_proto', label: 'Protocolos de reclamação / Procon / Consumidor.gov', required: false },
-  ],
-  Imobiliário: [
-    { id: 'ext_imob_matricula', label: 'Matrícula atualizada do imóvel', required: true },
-    { id: 'ext_imob_contrato', label: 'Contrato de compra e venda ou locação', required: true },
-  ],
-  Tributário: [
-    { id: 'ext_trib_cda', label: 'Auto de infração, CDA ou notificação fiscal', required: true },
-    { id: 'ext_trib_guias', label: 'Guias pagas / DARFs / certidões negativas', required: false },
-  ],
-};
+> = Object.fromEntries(
+  (Object.keys(TJPE_ACTIONS_BY_CAUSE) as CauseType[]).map((cause) => [
+    cause,
+    TJPE_ACTIONS_BY_CAUSE[cause][0]?.checklist ?? [],
+  ]),
+) as Partial<Record<CauseType, ReadonlyArray<{ id: string; label: string; required: boolean }>>>;
 
-export function createDefaultChecklist(): ClientDocChecklistItem[] {
-  return DEFAULT_LEGAL_DOC_CHECKLIST.map((item) => ({
-    id: item.id,
-    label: item.label,
-    required: item.required,
-    received: false,
-  }));
+export function createDefaultChecklist(
+  causeType: CauseType = 'Cível',
+  actionType?: string,
+): ClientDocChecklistItem[] {
+  return buildChecklistForAction(causeType, actionType);
 }
 
 export function getEffectiveChecklist(
   saved?: ClientDocChecklistItem[],
+  causeType: CauseType = 'Cível',
+  actionType?: string,
 ): ClientDocChecklistItem[] {
   if (Array.isArray(saved) && saved.length > 0) {
     return saved;
   }
-  return createDefaultChecklist();
+  return createDefaultChecklist(causeType, actionType);
 }
 
 export function sanitizeChecklistItems(
@@ -122,12 +94,16 @@ export function makeChecklistItemId(): string {
   return `chk_${Date.now()}_${rand}`.slice(0, 64);
 }
 
-export function getChecklistProgress(items?: ClientDocChecklistItem[]): {
+export function getChecklistProgress(
+  items?: ClientDocChecklistItem[],
+  causeType: CauseType = 'Cível',
+  actionType?: string,
+): {
   receivedCount: number;
   totalCount: number;
   missingRequiredCount: number;
 } {
-  const effective = getEffectiveChecklist(items);
+  const effective = getEffectiveChecklist(items, causeType, actionType);
   const receivedCount = effective.filter((i) => i.received).length;
   const missingRequiredCount = effective.filter((i) => i.required && !i.received).length;
   return {

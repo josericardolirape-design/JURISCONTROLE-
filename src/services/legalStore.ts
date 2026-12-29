@@ -39,11 +39,13 @@ import {
   type LegalCase,
   type LegalText,
   type LegalTextCategory,
+  type PrintSettings,
   type UserPreference,
 } from '../types/legal';
 import { deleteAudioBlobs } from './audioStore';
 import { deleteDocumentBlob, deleteDocumentBlobs } from './docStore';
 import { createDefaultChecklist, sanitizeChecklistItems } from '../lib/docChecklist';
+import { sanitizePrintSettings } from '../lib/printLayout';
 
 function makeSafeId(prefix: string): string {
   const rand =
@@ -338,6 +340,7 @@ export async function createCaseWithInstallments(
     clientPhone: phonePayload.clientPhone,
     clientPhones: phonePayload.clientPhones,
     causeType: draft.causeType,
+    actionType: sanitizeString(draft.actionType || '', SCHEMA_LIMITS.MAX_ACTION_TYPE),
     processNumber: cleanProcessNumber,
     courtCode: cleanCourt,
     processUrl: computedUrl,
@@ -352,7 +355,7 @@ export async function createCaseWithInstallments(
     installmentCount: Math.max(0, Math.min(SCHEMA_LIMITS.MAX_INSTALLMENTS, Math.round(draft.installmentCount))),
     status: draft.status,
     notes: sanitizeString(draft.notes, SCHEMA_LIMITS.MAX_NOTES),
-    docChecklist: createDefaultChecklist(),
+    docChecklist: createDefaultChecklist(draft.causeType, draft.actionType),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -415,6 +418,7 @@ export async function updateCaseDetails(
     clientPhone: phonePayload.clientPhone,
     clientPhones: phonePayload.clientPhones,
     causeType: draft.causeType,
+    actionType: sanitizeString(draft.actionType || '', SCHEMA_LIMITS.MAX_ACTION_TYPE),
     processNumber: cleanProcessNumber,
     courtCode: cleanCourt,
     processUrl: computedUrl,
@@ -618,6 +622,28 @@ export async function updateCaseDocChecklist(
   try {
     await updateDoc(doc(db, 'cases', caseId), {
       docChecklist: clean,
+      updatedAt: serverTimestamp(),
+    });
+    return clean;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cases/${caseId}`);
+  }
+}
+
+export async function updateCaseLinkedTemplates(
+  caseId: string,
+  templateIds: string[],
+): Promise<string[]> {
+  const clean = Array.from(
+    new Set(
+      templateIds
+        .map((id) => (id || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128))
+        .filter((id) => id.length >= 1),
+    ),
+  ).slice(0, SCHEMA_LIMITS.MAX_LINKED_TEMPLATES);
+  try {
+    await updateDoc(doc(db, 'cases', caseId), {
+      linkedTemplateIds: clean,
       updatedAt: serverTimestamp(),
     });
     return clean;
@@ -1014,7 +1040,13 @@ export async function deleteCaseWithInstallments(
 
 export async function saveUserPreferences(
   uid: string,
-  prefs: { officeName: string; oabNumber: string; alertDaysAhead: number; defaultCourt: string },
+  prefs: {
+    officeName: string;
+    oabNumber: string;
+    alertDaysAhead: number;
+    defaultCourt: string;
+    printSettings?: PrintSettings;
+  },
   exists: boolean,
 ): Promise<void> {
   const ref = doc(db, 'users', uid);
@@ -1022,6 +1054,9 @@ export async function saveUserPreferences(
     SCHEMA_LIMITS.MIN_ALERT_DAYS,
     Math.min(SCHEMA_LIMITS.MAX_ALERT_DAYS, Math.round(prefs.alertDaysAhead)),
   );
+  const cleanPrintSettings = prefs.printSettings
+    ? sanitizePrintSettings(prefs.printSettings)
+    : undefined;
   try {
     if (exists) {
       await updateDoc(ref, {
@@ -1029,6 +1064,7 @@ export async function saveUserPreferences(
         oabNumber: sanitizeString(prefs.oabNumber, SCHEMA_LIMITS.MAX_OAB),
         alertDaysAhead: clampedDays,
         defaultCourt: sanitizeString(prefs.defaultCourt, SCHEMA_LIMITS.MAX_COURT_CODE),
+        ...(cleanPrintSettings ? { printSettings: cleanPrintSettings } : {}),
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -1038,6 +1074,7 @@ export async function saveUserPreferences(
         oabNumber: sanitizeString(prefs.oabNumber, SCHEMA_LIMITS.MAX_OAB),
         alertDaysAhead: clampedDays,
         defaultCourt: sanitizeString(prefs.defaultCourt, SCHEMA_LIMITS.MAX_COURT_CODE),
+        ...(cleanPrintSettings ? { printSettings: cleanPrintSettings } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });

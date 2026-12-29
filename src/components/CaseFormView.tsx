@@ -29,6 +29,11 @@ import {
   safeExternalUrl,
 } from '../lib/legalUtils';
 import {
+  findActionDef,
+  getActionsForCause,
+  getDefaultActionForCause,
+} from '../lib/tjpeActions';
+import {
   CASE_STATUSES,
   CAUSE_TYPES,
   SCHEDULE_INTERVALS,
@@ -83,6 +88,7 @@ function makeInitialDraft(
           ? existingPhones
           : [{ label: 'Celular', number: '', isWhatsapp: true }],
       causeType: editingCase.causeType,
+      actionType: editingCase.actionType || getDefaultActionForCause(editingCase.causeType),
       processNumber: editingCase.processNumber,
       courtCode: editingCase.courtCode || defaultCourt || 'TJSP',
       processUrl: editingCase.processUrl,
@@ -109,6 +115,7 @@ function makeInitialDraft(
     clientPhone: '',
     clientPhones: [{ label: 'Celular', number: '', isWhatsapp: true }],
     causeType: 'Cível',
+    actionType: getDefaultActionForCause('Cível'),
     processNumber: '',
     courtCode: court,
     processUrl: generateProcessUrl(court, ''),
@@ -549,7 +556,14 @@ export function CaseFormView({
                 </label>
                 <select
                   value={draft.causeType}
-                  onChange={(e) => updateField('causeType', e.target.value as CauseType)}
+                  onChange={(e) => {
+                    const nextCause = e.target.value as CauseType;
+                    setDraft((prev) => ({
+                      ...prev,
+                      causeType: nextCause,
+                      actionType: getDefaultActionForCause(nextCause),
+                    }));
+                  }}
                   className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
                 >
                   {CAUSE_TYPES.map((t) => (
@@ -586,6 +600,57 @@ export function CaseFormView({
                   </p>
                 )}
               </div>
+
+              {(() => {
+                const causeActions = getActionsForCause(draft.causeType);
+                const matchesPreset = causeActions.some((a) => a.label === draft.actionType);
+                const activeDef = findActionDef(draft.causeType, draft.actionType);
+                return (
+                  <div className="sm:col-span-2 space-y-2">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Ação específica (classe TJPE / PJe)
+                    </label>
+                    <select
+                      value={matchesPreset ? draft.actionType : '__custom__'}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__custom__') {
+                          updateField('actionType', '');
+                        } else {
+                          updateField('actionType', val);
+                        }
+                      }}
+                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                    >
+                      {causeActions.map((act) => (
+                        <option key={act.id} value={act.label}>
+                          {act.label}
+                        </option>
+                      ))}
+                      <option value="__custom__">Outra ação (digitar livremente)</option>
+                    </select>
+                    {!matchesPreset && (
+                      <input
+                        type="text"
+                        maxLength={SCHEMA_LIMITS.MAX_ACTION_TYPE}
+                        value={draft.actionType}
+                        onChange={(e) => updateField('actionType', e.target.value)}
+                        placeholder="Digite o nome específico da ação processual..."
+                        className="w-full min-h-[40px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                      />
+                    )}
+                    {activeDef && (
+                      <p className="text-[11px] text-slate-500">
+                        <strong className="text-slate-700">{activeDef.courtHint}</strong>
+                        {' · '}
+                        Checklist automático da inicial com{' '}
+                        <strong className="text-blue-700">{activeDef.checklist.length} itens</strong>{' '}
+                        (incluindo links para gerar procuração, contrato e declarações em Word).
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">

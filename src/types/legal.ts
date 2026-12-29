@@ -76,6 +76,15 @@ export const SCHEMA_LIMITS = {
   MAX_LEGAL_TEXT_SUMMARY: 400,
   MAX_LEGAL_TEXT_TAGS: 8,
   MAX_LEGAL_TEXT_TAG_LENGTH: 40,
+  MAX_ACTION_TYPE: 120,
+  MAX_LINKED_TEMPLATES: 15,
+  MAX_PRINT_LOGO_DATA_URL: 120000,
+  LOGO_DATA_URL_PATTERN: /^$|^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+  MAX_WATERMARK_TEXT: 80,
+  MIN_WATERMARK_OPACITY: 5,
+  MAX_WATERMARK_OPACITY: 40,
+  MAX_PRINT_PATH_TEMPLATE: 160,
+  MAX_PRINT_HEADER_TEXT: 180,
 } as const;
 
 export interface Colleague {
@@ -116,6 +125,7 @@ export interface LegalCase {
   clientPhone: string;
   clientPhones?: ClientPhone[];
   causeType: CauseType;
+  actionType?: string;
   processNumber: string;
   courtCode: string;
   processUrl: string;
@@ -128,6 +138,7 @@ export interface LegalCase {
   status: CaseStatus;
   notes: string;
   docChecklist?: ClientDocChecklistItem[];
+  linkedTemplateIds?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -151,12 +162,26 @@ export interface Installment {
   updatedAt?: unknown;
 }
 
+export interface PrintSettings {
+  logoDataUrl: string;
+  showLogo: boolean;
+  watermarkEnabled: boolean;
+  watermarkMode: 'texto' | 'logo';
+  watermarkText: string;
+  watermarkOpacity: number;
+  showPageNumbers: boolean;
+  showPrintPath: boolean;
+  printPathTemplate: string;
+  printHeaderText: string;
+}
+
 export interface UserPreference {
   ownerId: string;
   officeName: string;
   oabNumber: string;
   alertDaysAhead: number;
   defaultCourt: string;
+  printSettings?: PrintSettings;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -279,6 +304,7 @@ export interface CaseFormDraft {
   clientPhone: string;
   clientPhones: ClientPhone[];
   causeType: CauseType;
+  actionType: string;
   processNumber: string;
   courtCode: string;
   processUrl: string;

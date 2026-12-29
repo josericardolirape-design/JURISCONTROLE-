@@ -130,6 +130,52 @@ service cloud.firestore {
         );
     }
 
+    function isValidLinkedTemplateIds(ids) {
+      return ids is list &&
+        ids.size() <= 15 &&
+        (ids.size() == 0 || isValidId(ids[0]));
+    }
+
+    function isValidPrintSettings(ps) {
+      return ps is map &&
+        ps.keys().hasAll([
+          'logoDataUrl',
+          'showLogo',
+          'watermarkEnabled',
+          'watermarkMode',
+          'watermarkText',
+          'watermarkOpacity',
+          'showPageNumbers',
+          'showPrintPath',
+          'printPathTemplate',
+          'printHeaderText'
+        ]) &&
+        ps.keys().hasOnly([
+          'logoDataUrl',
+          'showLogo',
+          'watermarkEnabled',
+          'watermarkMode',
+          'watermarkText',
+          'watermarkOpacity',
+          'showPageNumbers',
+          'showPrintPath',
+          'printPathTemplate',
+          'printHeaderText'
+        ]) &&
+        ps.logoDataUrl is string &&
+        ps.logoDataUrl.size() <= 120000 &&
+        ps.logoDataUrl.matches('^$|^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$') &&
+        ps.showLogo is bool &&
+        ps.watermarkEnabled is bool &&
+        ps.watermarkMode is string && ps.watermarkMode in ['texto', 'logo'] &&
+        ps.watermarkText is string && ps.watermarkText.size() <= 80 &&
+        ps.watermarkOpacity is int && ps.watermarkOpacity >= 5 && ps.watermarkOpacity <= 40 &&
+        ps.showPageNumbers is bool &&
+        ps.showPrintPath is bool &&
+        ps.printPathTemplate is string && ps.printPathTemplate.size() <= 160 &&
+        ps.printHeaderText is string && ps.printHeaderText.size() <= 180;
+    }
+
     // --- Entity Validation Blueprints ---
     function isValidLegalCase(data) {
       return data.keys().hasAll([
@@ -160,6 +206,7 @@ service cloud.firestore {
         'clientPhone',
         'clientPhones',
         'causeType',
+        'actionType',
         'processNumber',
         'courtCode',
         'processUrl',
@@ -172,6 +219,7 @@ service cloud.firestore {
         'status',
         'notes',
         'docChecklist',
+        'linkedTemplateIds',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -183,6 +231,7 @@ service cloud.firestore {
       data.clientPhone is string && data.clientPhone.size() <= 30 &&
       (!('clientPhones' in data) || isValidClientPhonesList(data.clientPhones)) &&
       isValidCauseType(data.causeType) &&
+      (!('actionType' in data) || (data.actionType is string && data.actionType.size() <= 120)) &&
       data.processNumber is string && data.processNumber.size() <= 30 &&
       data.courtCode is string && data.courtCode.size() <= 20 &&
       isValidProcessUrl(data.processUrl) &&
@@ -196,6 +245,7 @@ service cloud.firestore {
       isValidCaseStatus(data.status) &&
       data.notes is string && data.notes.size() <= 4000 &&
       (!('docChecklist' in data) || isValidDocChecklistList(data.docChecklist)) &&
+      (!('linkedTemplateIds' in data) || isValidLinkedTemplateIds(data.linkedTemplateIds)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -416,6 +466,7 @@ service cloud.firestore {
         'oabNumber',
         'alertDaysAhead',
         'defaultCourt',
+        'printSettings',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -425,6 +476,7 @@ service cloud.firestore {
       data.oabNumber is string && data.oabNumber.size() <= 40 &&
       data.alertDaysAhead is int && data.alertDaysAhead >= 1 && data.alertDaysAhead <= 60 &&
       data.defaultCourt is string && data.defaultCourt.size() <= 20 &&
+      (!('printSettings' in data) || isValidPrintSettings(data.printSettings)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -534,6 +586,7 @@ service cloud.firestore {
             'clientPhone',
             'clientPhones',
             'causeType',
+            'actionType',
             'processNumber',
             'courtCode',
             'processUrl',
@@ -561,6 +614,10 @@ service cloud.firestore {
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'docChecklist',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'linkedTemplateIds',
             'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
@@ -816,6 +873,7 @@ service cloud.firestore {
           'oabNumber',
           'alertDaysAhead',
           'defaultCourt',
+          'printSettings',
           'updatedAt'
         ]);
 

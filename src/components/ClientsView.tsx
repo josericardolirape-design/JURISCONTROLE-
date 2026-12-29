@@ -26,7 +26,10 @@ import {
 import type {
   CaseDocument,
   ClientDocChecklistItem,
+  Installment,
   LegalCase,
+  LegalText,
+  UserPreference,
 } from '../types/legal';
 import { ClientDocChecklistPanel } from './ClientDocChecklistPanel';
 import { DocumentPreviewModal } from './DocumentPreviewModal';
@@ -35,11 +38,17 @@ import { WhatsAppIcon } from './WhatsAppIcon';
 interface ClientsViewProps {
   cases: LegalCase[];
   caseDocuments: CaseDocument[];
+  installments?: Installment[];
+  preferences?: UserPreference | null;
+  legalTexts?: LegalText[];
   onEditCase: (legalCase: LegalCase) => void;
   onSelectCase: (legalCase: LegalCase) => void;
   onNewClient: () => void;
   onOpenScanner: (caseId: string | null) => void;
   onSaveDocChecklist: (caseId: string, next: ClientDocChecklistItem[]) => Promise<void>;
+  onSaveLinkedTemplates?: (caseId: string, templateIds: string[]) => Promise<void>;
+  onOpenAcervo?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 type ClientFilter = 'todos' | 'incompletos' | 'doc_pendentes';
@@ -51,11 +60,17 @@ function onlyDigits(value: string): string {
 export function ClientsView({
   cases,
   caseDocuments,
+  installments = [],
+  preferences = null,
+  legalTexts = [],
   onEditCase,
   onSelectCase,
   onNewClient,
   onOpenScanner,
   onSaveDocChecklist,
+  onSaveLinkedTemplates,
+  onOpenAcervo,
+  onNotify,
 }: ClientsViewProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ClientFilter>('todos');
@@ -82,7 +97,11 @@ export function ClientsView({
           (f) => f === 'CPF' || f === 'Telefone' || f === 'Endereço',
         );
         const linkedDocs = docsByCase.get(c.id) ?? [];
-        const checklistProgress = getChecklistProgress(c.docChecklist);
+        const checklistProgress = getChecklistProgress(
+          c.docChecklist,
+          c.causeType,
+          c.actionType,
+        );
         return { legalCase: c, phones, waPhone, missing, linkedDocs, checklistProgress };
       })
       .sort((a, b) => a.legalCase.clientName.localeCompare(b.legalCase.clientName, 'pt-BR'));
@@ -443,12 +462,24 @@ export function ClientsView({
                 {isChecklistOpen && (
                   <div className="pt-1 no-print">
                     <ClientDocChecklistPanel
+                      legalCase={legalCase}
                       causeType={legalCase.causeType}
+                      actionType={legalCase.actionType}
+                      installments={installments.filter((i) => i.caseId === legalCase.id)}
+                      preferences={preferences}
+                      legalTexts={legalTexts}
                       savedChecklist={legalCase.docChecklist}
                       linkedDocuments={linkedDocs}
                       isLocked={isLocked}
                       onSaveChecklist={(next) => onSaveDocChecklist(legalCase.id, next)}
+                      onSaveLinkedTemplates={
+                        onSaveLinkedTemplates
+                          ? (ids) => onSaveLinkedTemplates(legalCase.id, ids)
+                          : undefined
+                      }
                       onPreviewDocument={setPreviewDoc}
+                      onOpenAcervo={onOpenAcervo}
+                      onNotify={onNotify}
                     />
                   </div>
                 )}

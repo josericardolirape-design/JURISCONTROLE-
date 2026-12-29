@@ -56,6 +56,11 @@
           ],
           "description": "Área ou tipo da causa."
         },
+        "actionType": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Ação processual específica (classe TJPE / PJe) dentro da área escolhida."
+        },
         "processNumber": {
           "type": "string",
           "maxLength": 30,
@@ -118,6 +123,10 @@
         "docChecklist": {
           "type": "array",
           "description": "Checklist editável (máx. 25 itens) de documentos necessários do cliente ({ id, label, required, received })."
+        },
+        "linkedTemplateIds": {
+          "type": "array",
+          "description": "IDs de modelos do Acervo Jurídico vinculados a este processo (máx. 15)."
         },
         "createdAt": {
           "type": "string",
@@ -534,6 +543,26 @@
         "defaultCourt": {
           "type": "string",
           "maxLength": 20
+        },
+        "printSettings": {
+          "type": "object",
+          "description": "Layout de impressão do escritório: logo PNG/JPG/WebP, marca d'água, numeração de páginas e caminho discreto em 50% de nitidez.",
+          "properties": {
+            "logoDataUrl": {
+              "type": "string",
+              "maxLength": 120000,
+              "pattern": "^$|^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$"
+            },
+            "showLogo": { "type": "boolean" },
+            "watermarkEnabled": { "type": "boolean" },
+            "watermarkMode": { "type": "string", "enum": ["texto", "logo"] },
+            "watermarkText": { "type": "string", "maxLength": 80 },
+            "watermarkOpacity": { "type": "number" },
+            "showPageNumbers": { "type": "boolean" },
+            "showPrintPath": { "type": "boolean" },
+            "printPathTemplate": { "type": "string", "maxLength": 160 },
+            "printHeaderText": { "type": "string", "maxLength": 180 }
+          }
         },
         "createdAt": {
           "type": "string",
