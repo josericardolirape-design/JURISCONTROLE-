@@ -207,6 +207,7 @@ export interface CaseDocument {
   matchMethod: DocumentMatchMethod;
   driveFileId: string;
   driveWebViewLink: string;
+  contentHash?: string;
   addedDate: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -242,6 +243,7 @@ export interface LegalText {
   summary?: string;
   driveFileId?: string;
   driveWebViewLink?: string;
+  contentHash?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

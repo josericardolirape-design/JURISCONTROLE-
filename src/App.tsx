@@ -39,6 +39,7 @@ import {
   getFileFormatLabel,
   isAcervoSupportedFile,
 } from './lib/fileFormats';
+import { computeFileSha256, findDuplicateMatch } from './lib/fileHash';
 import { matchDocumentToCases } from './lib/documentMatcher';
 import { classifyAlert, getTodayIso } from './lib/legalUtils';
 import { getDocumentBlob, saveDocumentBlob } from './services/docStore';
@@ -644,7 +645,36 @@ export default function App() {
   async function handleImportDocuments(files: File[], autoArchiveExactCpf: boolean) {
     if (!user) return;
     let added = 0;
+    const knownDocs = [...caseDocuments];
+    const blockedMessages: string[] = [];
+
     for (const file of files) {
+      let contentHash = '';
+      try {
+        contentHash = await computeFileSha256(file);
+      } catch {
+        contentHash = '';
+      }
+
+      const duplicate = findDuplicateMatch(knownDocs, {
+        contentHash,
+        fileName: file.name,
+        sizeBytes: file.size,
+      });
+      if (duplicate) {
+        const reasonLabel =
+          duplicate.reason === 'hash'
+            ? 'conteúdo idêntico (SHA-256)'
+            : 'mesmo nome e tamanho';
+        const folderLabel = duplicate.item.clientName
+          ? ` — pasta ${duplicate.item.clientName}`
+          : '';
+        blockedMessages.push(
+          `"${file.name}" bloqueado (${reasonLabel}): já existe como "${duplicate.item.fileName}"${folderLabel}.`,
+        );
+        continue;
+      }
+
       const rand =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
@@ -659,7 +689,9 @@ export default function App() {
           fileName: file.name,
           mimeType,
           sizeBytes: file.size,
+          contentHash,
         });
+        knownDocs.unshift(created);
         setCaseDocuments((prev) =>
           [created, ...prev].sort((a, b) => b.addedDate.localeCompare(a.addedDate)),
         );
@@ -670,11 +702,30 @@ export default function App() {
         setDataError(`Não foi possível adicionar "${file.name}" à biblioteca.`);
       }
     }
-    if (added > 0) {
+
+    if (blockedMessages.length > 0) {
+      setDataError(
+        blockedMessages.length === 1
+          ? `Envio duplicado evitado: ${blockedMessages[0]}`
+          : `${blockedMessages.length} envios duplicados evitados. Primeiro: ${blockedMessages[0]}`,
+      );
+    }
+
+    if (added > 0 && blockedMessages.length > 0) {
+      showToast(
+        `${added} adicionado(s) e ${blockedMessages.length} duplicado(s) bloqueado(s).`,
+      );
+    } else if (added > 0) {
       showToast(
         added === 1
           ? 'Documento adicionado. Identificando nome e CPF...'
           : `${added} documentos adicionados. Identificando nome e CPF...`,
+      );
+    } else if (blockedMessages.length > 0) {
+      showToast(
+        blockedMessages.length === 1
+          ? 'Arquivo duplicado bloqueado — já existe na biblioteca.'
+          : `${blockedMessages.length} arquivos duplicados bloqueados.`,
       );
     }
   }
@@ -1040,6 +1091,83 @@ export default function App() {
 
   async function handleImportLegalTextPdfs(files: File[], autoUploadToDrive: boolean) {
     if (!user) return;
+
+    const knownTexts = [...legalTexts];
+    const blockedMessages: string[] = [];
+    const accepted: Array<{
+      file: File;
+      contentHash: string;
+      resolvedMime: string;
+      formatLabel: string;
+    }> = [];
+
+    for (const file of files) {
+      if (!isAcervoSupportedFile(file.name, file.type)) {
+        showToast(`"${file.name}" ignorado — envie PDF, Word (.doc/.docx) ou Excel (.xls/.xlsx).`);
+        continue;
+      }
+
+      let contentHash = '';
+      try {
+        contentHash = await computeFileSha256(file);
+      } catch {
+        contentHash = '';
+      }
+
+      const duplicate = findDuplicateMatch(knownTexts, {
+        contentHash,
+        fileName: file.name,
+        sizeBytes: file.size,
+      });
+      if (duplicate) {
+        const reasonLabel =
+          duplicate.reason === 'hash'
+            ? 'conteúdo idêntico (SHA-256)'
+            : 'mesmo nome e tamanho';
+        blockedMessages.push(
+          `"${file.name}" bloqueado (${reasonLabel}): já existe como "${duplicate.item.title}" (${duplicate.item.area}).`,
+        );
+        continue;
+      }
+
+      const resolvedMime = getCanonicalMimeType(file.name, file.type);
+      const formatLabel = getFileFormatLabel(file.name, resolvedMime);
+      accepted.push({ file, contentHash, resolvedMime, formatLabel });
+      knownTexts.unshift({
+        id: `__pending_${accepted.length}`,
+        ownerId: user.uid,
+        title: file.name,
+        area: 'Outro',
+        category: 'Outro',
+        content: '',
+        reference: '',
+        tags: [],
+        favorite: false,
+        externalUrl: '',
+        addedDate: new Date().toISOString().slice(0, 10),
+        fileName: file.name,
+        mimeType: resolvedMime,
+        sizeBytes: file.size,
+        contentHash,
+      });
+    }
+
+    if (accepted.length === 0) {
+      if (blockedMessages.length > 0) {
+        setDataError(
+          blockedMessages.length === 1
+            ? `Envio duplicado evitado: ${blockedMessages[0]}`
+            : `${blockedMessages.length} envios duplicados evitados. Primeiro: ${blockedMessages[0]}`,
+        );
+        showToast(
+          blockedMessages.length === 1
+            ? 'Arquivo duplicado bloqueado — já existe no acervo.'
+            : `${blockedMessages.length} arquivos duplicados bloqueados.`,
+        );
+      }
+      return;
+    }
+
     // Autoriza o Google Drive imediatamente dentro do gesto do usuário (evita bloqueio de pop-up após a análise)
     let driveAuthorizedForBatch = Boolean(getDriveAccessToken());
     if (autoUploadToDrive && !driveAuthorizedForBatch) {
@@ -1049,7 +1177,7 @@ export default function App() {
       } catch (err) {
         const code = getAuthErrorCode(err);
         if (code === 'auth/popup-closed-by-user') {
-          showToast('Google Drive não autorizado. Os PDFs serão salvos apenas no acervo por enquanto.');
+          showToast('Google Drive não autorizado. Os arquivos serão salvos apenas no acervo por enquanto.');
         } else {
           setDataError(describeDriveFailure(err));
         }
@@ -1057,14 +1185,8 @@ export default function App() {
     }
 
     let added = 0;
-    for (const file of files) {
-      if (!isAcervoSupportedFile(file.name, file.type)) {
-        showToast(`"${file.name}" ignorado — envie PDF, Word (.doc/.docx) ou Excel (.xls/.xlsx).`);
-        continue;
-      }
-
-      const resolvedMime = getCanonicalMimeType(file.name, file.type);
-      const formatLabel = getFileFormatLabel(file.name, resolvedMime);
+    for (const entry of accepted) {
+      const { file, contentHash, resolvedMime, formatLabel } = entry;
       const rand =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
@@ -1094,6 +1216,7 @@ export default function App() {
           fileName: file.name,
           mimeType: resolvedMime,
           sizeBytes: file.size,
+          contentHash,
           driveFileId: '',
           driveWebViewLink: '',
         });
@@ -1124,7 +1247,19 @@ export default function App() {
       }
     }
 
-    if (added > 0) {
+    if (blockedMessages.length > 0) {
+      setDataError(
+        blockedMessages.length === 1
+          ? `Envio duplicado evitado: ${blockedMessages[0]}`
+          : `${blockedMessages.length} envios duplicados evitados. Primeiro: ${blockedMessages[0]}`,
+      );
+    }
+
+    if (added > 0 && blockedMessages.length > 0) {
+      showToast(
+        `${added} enviado(s) e ${blockedMessages.length} duplicado(s) bloqueado(s).`,
+      );
+    } else if (added > 0) {
       showToast(
         added === 1
           ? 'Arquivo enviado. Identificando formato, assunto, área e nomeando...'

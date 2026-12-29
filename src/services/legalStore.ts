@@ -787,6 +787,7 @@ export async function createCaseDocumentMeta(
     matchMethod?: DocumentMatchMethod;
     driveFileId?: string;
     driveWebViewLink?: string;
+    contentHash?: string;
     addedDate?: string;
   },
 ): Promise<CaseDocument> {
@@ -813,12 +814,16 @@ export async function createCaseDocumentMeta(
         : 'nenhum';
   const driveFileId = sanitizeString(meta.driveFileId || '', 128);
   const driveWebViewLink = sanitizeUrl(meta.driveWebViewLink || '');
+  const contentHash =
+    typeof meta.contentHash === 'string' && /^[a-f0-9]{64}$/i.test(meta.contentHash.trim())
+      ? meta.contentHash.trim().toLowerCase()
+      : '';
   const addedDate = meta.addedDate && SCHEMA_LIMITS.DATE_PATTERN.test(meta.addedDate)
     ? meta.addedDate
     : getTodayIso();
 
   try {
-    await setDoc(doc(db, 'caseDocuments', id), {
+    const docPayload: Record<string, unknown> = {
       ownerId: uid,
       caseId,
       clientName,
@@ -837,7 +842,11 @@ export async function createCaseDocumentMeta(
       addedDate,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (contentHash) {
+      docPayload.contentHash = contentHash;
+    }
+    await setDoc(doc(db, 'caseDocuments', id), docPayload);
     return {
       id,
       ownerId: uid,
@@ -853,6 +862,7 @@ export async function createCaseDocumentMeta(
       confidence,
       matchStatus,
       matchMethod,
+      ...(contentHash ? { contentHash } : {}),
       driveFileId,
       driveWebViewLink,
       addedDate,
@@ -1086,6 +1096,7 @@ export interface LegalTextInput {
   summary?: string;
   driveFileId?: string;
   driveWebViewLink?: string;
+  contentHash?: string;
 }
 
 function sanitizeLegalTextTags(rawTags: string[]): string[] {
@@ -1150,16 +1161,22 @@ export async function createLegalText(uid: string, input: LegalTextInput): Promi
     const sizeBytes = Math.max(0, Math.min(200000000, Math.round(input.sizeBytes || 0)));
     const driveFileId = sanitizeString(input.driveFileId || '', 128);
     const driveWebViewLink = sanitizeUrl(input.driveWebViewLink || '');
+    const contentHash =
+      typeof input.contentHash === 'string' && /^[a-f0-9]{64}$/i.test(input.contentHash.trim())
+        ? input.contentHash.trim().toLowerCase()
+        : '';
     payload.fileName = fileName;
     payload.mimeType = mimeType;
     payload.sizeBytes = sizeBytes;
     payload.driveFileId = driveFileId;
     payload.driveWebViewLink = driveWebViewLink;
+    if (contentHash) payload.contentHash = contentHash;
     result.fileName = fileName;
     result.mimeType = mimeType;
     result.sizeBytes = sizeBytes;
     result.driveFileId = driveFileId;
     result.driveWebViewLink = driveWebViewLink;
+    if (contentHash) result.contentHash = contentHash;
   }
 
   try {

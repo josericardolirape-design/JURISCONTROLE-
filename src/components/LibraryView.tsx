@@ -19,6 +19,7 @@ import {
   checkDocumentTargetConflict,
   matchDocumentToCases,
 } from '../lib/documentMatcher';
+import { collectDuplicateKeys, getItemDuplicateReason } from '../lib/fileHash';
 import { formatDateBr, safeExternalUrl } from '../lib/legalUtils';
 import { formatBytes } from '../services/driveService';
 import type {
@@ -115,19 +116,12 @@ export function LibraryView({
     [documents],
   );
 
-  // Detecta duplicatas por nome + tamanho dentro da biblioteca
-  const duplicateKeys = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const d of documents) {
-      const key = `${d.fileName.trim().toLowerCase()}|${d.sizeBytes}`;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    const dups = new Set<string>();
-    for (const [key, count] of counts.entries()) {
-      if (count > 1) dups.add(key);
-    }
-    return dups;
-  }, [documents]);
+  // Detecta duplicatas por impressão digital SHA-256 (prioridade) ou nome + tamanho (registros antigos)
+  const duplicateKeys = useMemo(() => collectDuplicateKeys(documents), [documents]);
+  const duplicateCount = useMemo(
+    () => documents.filter((d) => getItemDuplicateReason(d, duplicateKeys) !== null).length,
+    [documents, duplicateKeys],
+  );
 
   const casesById = useMemo(() => {
     const map = new Map<string, LegalCase>();
@@ -217,8 +211,9 @@ export function LibraryView({
               Entrada rápida de documentos
             </h2>
             <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
-              Envie ou arraste os arquivos recebidos no WhatsApp (PDF ou fotos). O sistema lê o{' '}
-              <strong>Nome</strong> e o <strong>CPF</strong> automaticamente e avisa em vermelho se houver risco de arquivar no cliente errado.
+              Envie ou arraste os arquivos recebidos no WhatsApp (PDF, fotos, Word ou Excel). O sistema lê o{' '}
+              <strong>Nome</strong> e o <strong>CPF</strong> automaticamente, avisa em vermelho se houver risco de arquivar no cliente errado e{' '}
+              <strong>bloqueia envios duplicados</strong> por impressão digital (SHA-256).
             </p>
           </div>
 
@@ -299,6 +294,18 @@ export function LibraryView({
         </div>
       </div>
 
+      {/* Auditoria de duplicatas já existentes */}
+      {duplicateCount > 0 && (
+        <div className="flex items-start gap-2.5 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs text-amber-900">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            <strong>Auditoria de duplicatas:</strong>{' '}
+            {duplicateCount}{' '}
+            {duplicateCount === 1 ? 'registro sinalizado' : 'registros sinalizados'} com arquivo repetido já existente na biblioteca. Novos envios duplicados são bloqueados automaticamente — revise e exclua as cópias extras se desejar.
+          </p>
+        </div>
+      )}
+
       {/* Lista de documentos */}
       {filteredDocs.length === 0 ? (
         <div className="border border-slate-200 rounded-2xl p-8 text-center space-y-2 bg-white">
@@ -321,7 +328,7 @@ export function LibraryView({
           {filteredDocs.map((doc) => {
             const isAnalyzing = analyzingDocIds.includes(doc.id);
             const isUploadingDrive = uploadingDriveDocIds.includes(doc.id);
-            const isDuplicate = duplicateKeys.has(`${doc.fileName.trim().toLowerCase()}|${doc.sizeBytes}`);
+            const dupReason = getItemDuplicateReason(doc, duplicateKeys);
             const isImage = (doc.mimeType || '').toLowerCase().startsWith('image/');
             const candidates = doc.matchStatus === 'pendente' ? matchDocumentToCases(doc, cases) : [];
             const topCandidate = candidates[0];
@@ -365,9 +372,20 @@ export function LibraryView({
                 </div>
 
                 {/* Aviso de duplicata */}
-                {isDuplicate && (
-                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                    <strong>Possível duplicado:</strong> existe outro arquivo com o mesmo nome e tamanho nesta biblioteca.
+                {dupReason && (
+                  <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex items-start gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                    <span>
+                      {dupReason === 'hash' ? (
+                        <>
+                          <strong>Duplicado confirmado (SHA-256):</strong> existe outro arquivo com conteúdo exatamente idêntico nesta biblioteca.
+                        </>
+                      ) : (
+                        <>
+                          <strong>Possível duplicado (mesmo nome e tamanho):</strong> revise se é cópia repetida de um registro anterior à impressão digital SHA-256.
+                        </>
+                      )}
+                    </span>
                   </p>
                 )}
 

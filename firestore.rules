@@ -352,6 +352,7 @@ service cloud.firestore {
         'matchMethod',
         'driveFileId',
         'driveWebViewLink',
+        'contentHash',
         'addedDate',
         'createdAt',
         'updatedAt'
@@ -372,6 +373,7 @@ service cloud.firestore {
       data.matchMethod is string && data.matchMethod in ['nenhum', 'cpf', 'nome', 'manual'] &&
       isValidOptionalDriveId(data.driveFileId) &&
       isValidProcessUrl(data.driveWebViewLink) &&
+      (!('contentHash' in data) || (data.contentHash is string && data.contentHash.matches('^$|^[a-f0-9]{64}$'))) &&
       isValidStrictDateString(data.addedDate) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
@@ -479,6 +481,7 @@ service cloud.firestore {
         'summary',
         'driveFileId',
         'driveWebViewLink',
+        'contentHash',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -499,6 +502,7 @@ service cloud.firestore {
       (!('summary' in data) || (data.summary is string && data.summary.size() <= 400)) &&
       (!('driveFileId' in data) || isValidOptionalDriveId(data.driveFileId)) &&
       (!('driveWebViewLink' in data) || isValidProcessUrl(data.driveWebViewLink)) &&
+      (!('contentHash' in data) || (data.contentHash is string && data.contentHash.matches('^$|^[a-f0-9]{64}$'))) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }

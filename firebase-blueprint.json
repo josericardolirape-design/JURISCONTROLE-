@@ -428,6 +428,12 @@
           "maxLength": 500,
           "pattern": "^$|^https?://.+$"
         },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^$|^[a-f0-9]{64}$",
+          "description": "Impressão digital SHA-256 do conteúdo do arquivo para bloquear duplicados."
+        },
         "addedDate": {
           "type": "string",
           "minLength": 10,
@@ -637,6 +643,12 @@
         },
         "sizeBytes": {
           "type": "number"
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^$|^[a-f0-9]{64}$",
+          "description": "Impressão digital SHA-256 do conteúdo do arquivo para bloquear duplicados."
         },
         "summary": {
           "type": "string",

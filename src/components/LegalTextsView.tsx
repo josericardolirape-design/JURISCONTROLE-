@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   CloudUpload,
@@ -26,6 +27,7 @@ import {
   getDriveAccessToken,
 } from '../lib/firebase';
 import { ACERVO_ACCEPT_ATTR, getFileFormatLabel } from '../lib/fileFormats';
+import { collectDuplicateKeys, getItemDuplicateReason } from '../lib/fileHash';
 import { formatDateBr, safeExternalUrl } from '../lib/legalUtils';
 import { formatBytes } from '../services/driveService';
 import type { LegalTextInput } from '../services/legalStore';
@@ -237,6 +239,12 @@ export function LegalTextsView({
 
   const favoriteCount = useMemo(() => texts.filter((t) => t.favorite).length, [texts]);
 
+  const duplicateKeys = useMemo(() => collectDuplicateKeys(texts), [texts]);
+  const duplicateCount = useMemo(
+    () => texts.filter((t) => getItemDuplicateReason(t, duplicateKeys) !== null).length,
+    [texts, duplicateKeys],
+  );
+
   const countsByArea = useMemo(() => {
     const map = new Map<CauseType, number>();
     for (const area of CAUSE_TYPES) map.set(area, 0);
@@ -443,6 +451,7 @@ export function LegalTextsView({
     const preview = (item.summary || item.content).replace(/\s+/g, ' ').trim();
     const safeLink = safeExternalUrl(item.externalUrl);
     const safeDriveLink = safeExternalUrl(item.driveWebViewLink || '');
+    const dupReason = getItemDuplicateReason(item, duplicateKeys);
 
     return (
       <article
@@ -498,6 +507,23 @@ export function LegalTextsView({
             />
           </button>
         </div>
+
+        {dupReason && (
+          <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex items-start gap-2">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+            <span>
+              {dupReason === 'hash' ? (
+                <>
+                  <strong>Duplicado confirmado (SHA-256):</strong> existe outro arquivo com conteúdo exatamente idêntico neste acervo.
+                </>
+              ) : (
+                <>
+                  <strong>Possível duplicado (mesmo nome e tamanho):</strong> revise se é cópia repetida de um registro anterior à impressão digital SHA-256.
+                </>
+              )}
+            </span>
+          </p>
+        )}
 
         {isAnalyzing ? (
           <div className="flex items-center gap-2 text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-xl px-3 py-2.5">
@@ -694,7 +720,7 @@ export function LegalTextsView({
             <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
               Envie ou arraste arquivos em <strong>PDF, Word (.doc/.docx) ou Excel (.xls/.xlsx)</strong>. O sistema{' '}
               <strong>detecta o formato, lê o conteúdo, nomeia automaticamente</strong>, classifica pela{' '}
-              <strong>área do Direito</strong> e gera um resumo — separado da <strong>Biblioteca Dados Clientes</strong>.
+              <strong>área do Direito</strong> e <strong>bloqueia envios duplicados</strong> por impressão digital (SHA-256) — separado da <strong>Biblioteca Dados Clientes</strong>.
             </p>
           </div>
 
@@ -876,6 +902,18 @@ export function LegalTextsView({
           </select>
         )}
       </div>
+
+      {/* Auditoria de duplicatas já existentes */}
+      {duplicateCount > 0 && (
+        <div className="flex items-start gap-2.5 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs text-amber-900">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            <strong>Auditoria de duplicatas:</strong>{' '}
+            {duplicateCount}{' '}
+            {duplicateCount === 1 ? 'arquivo sinalizado' : 'arquivos sinalizados'} com cópia repetida já salva no acervo. Novos envios duplicados são bloqueados automaticamente — revise e exclua as cópias extras se desejar.
+          </p>
+        </div>
+      )}
 
       {/* Lista / agrupamento por área */}
       {filteredTexts.length === 0 ? (
