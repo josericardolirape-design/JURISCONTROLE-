@@ -77,6 +77,27 @@
           "pattern": "^$|^https?://.+$",
           "description": "Link automático ou personalizado para consulta do processo."
         },
+        "originCourtCode": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Sigla do tribunal de origem quando o processo começou em outro tribunal (ex.: TJPE → TJSP)."
+        },
+        "originProcessNumber": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Número CNJ do processo no tribunal de origem (opcional)."
+        },
+        "originProcessUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^$|^https?://.+$",
+          "description": "Link automático ou personalizado para consulta no tribunal de origem."
+        },
+        "transferReason": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Motivo da remessa ou vínculo entre tribunais (ex.: Remessa / Declínio de competência, Carta precatória)."
+        },
         "caseValue": {
           "type": "number",
           "description": "Valor da causa em BRL."

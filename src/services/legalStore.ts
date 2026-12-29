@@ -327,6 +327,22 @@ export async function createCaseWithInstallments(
     ? sanitizeUrl(draft.processUrl)
     : sanitizeUrl(generateProcessUrl(cleanCourt, cleanProcessNumber));
 
+  const hasTransfer = Boolean(draft.hasCourtTransfer && draft.originCourtCode.trim());
+  const cleanOriginCourt = hasTransfer
+    ? sanitizeString(draft.originCourtCode, SCHEMA_LIMITS.MAX_COURT_CODE)
+    : '';
+  const cleanOriginProcessNumber = hasTransfer
+    ? sanitizeString(draft.originProcessNumber, SCHEMA_LIMITS.MAX_PROCESS_NUMBER)
+    : '';
+  const computedOriginUrl = hasTransfer
+    ? draft.originProcessUrl.trim()
+      ? sanitizeUrl(draft.originProcessUrl)
+      : sanitizeUrl(generateProcessUrl(cleanOriginCourt, cleanOriginProcessNumber))
+    : '';
+  const cleanTransferReason = hasTransfer
+    ? sanitizeString(draft.transferReason, SCHEMA_LIMITS.MAX_TRANSFER_REASON)
+    : '';
+
   const batch = writeBatch(db);
   const caseRef = doc(db, 'cases', caseId);
 
@@ -344,6 +360,10 @@ export async function createCaseWithInstallments(
     processNumber: cleanProcessNumber,
     courtCode: cleanCourt,
     processUrl: computedUrl,
+    originCourtCode: cleanOriginCourt,
+    originProcessNumber: cleanOriginProcessNumber,
+    originProcessUrl: computedOriginUrl,
+    transferReason: cleanTransferReason,
     caseValue: clampMoney(draft.caseValue),
     feeTotal: clampMoney(draft.feeTotal),
     downPayment: clampMoney(draft.downPayment),
@@ -407,6 +427,22 @@ export async function updateCaseDetails(
     ? sanitizeUrl(draft.processUrl)
     : sanitizeUrl(generateProcessUrl(cleanCourt, cleanProcessNumber));
 
+  const hasTransfer = Boolean(draft.hasCourtTransfer && draft.originCourtCode.trim());
+  const cleanOriginCourt = hasTransfer
+    ? sanitizeString(draft.originCourtCode, SCHEMA_LIMITS.MAX_COURT_CODE)
+    : '';
+  const cleanOriginProcessNumber = hasTransfer
+    ? sanitizeString(draft.originProcessNumber, SCHEMA_LIMITS.MAX_PROCESS_NUMBER)
+    : '';
+  const computedOriginUrl = hasTransfer
+    ? draft.originProcessUrl.trim()
+      ? sanitizeUrl(draft.originProcessUrl)
+      : sanitizeUrl(generateProcessUrl(cleanOriginCourt, cleanOriginProcessNumber))
+    : '';
+  const cleanTransferReason = hasTransfer
+    ? sanitizeString(draft.transferReason, SCHEMA_LIMITS.MAX_TRANSFER_REASON)
+    : '';
+
   const batch = writeBatch(db);
   const caseRef = doc(db, 'cases', caseId);
 
@@ -423,6 +459,10 @@ export async function updateCaseDetails(
     processNumber: cleanProcessNumber,
     courtCode: cleanCourt,
     processUrl: computedUrl,
+    originCourtCode: cleanOriginCourt,
+    originProcessNumber: cleanOriginProcessNumber,
+    originProcessUrl: computedOriginUrl,
+    transferReason: cleanTransferReason,
     caseValue: clampMoney(draft.caseValue),
     feeTotal: clampMoney(draft.feeTotal),
     downPayment: clampMoney(draft.downPayment),

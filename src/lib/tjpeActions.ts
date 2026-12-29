@@ -94,6 +94,57 @@ const DOC_ID_SOCIO: ActionChecklistDoc = {
   required: true,
 };
 
+export const COMMON_BASIC_DOCS: ReadonlyArray<ActionChecklistDoc> = [
+  {
+    id: 'chk_procuracao',
+    label: 'Procuração ad judicia assinada',
+    required: true,
+    wordTemplateId: 'procuracao',
+  },
+  {
+    id: 'chk_contrato',
+    label: 'Contrato de honorários assinado',
+    required: true,
+    wordTemplateId: 'contrato',
+  },
+  {
+    id: 'chk_rg_cpf',
+    label: 'RG e CPF (ou CNH) atualizados',
+    required: true,
+  },
+  {
+    id: 'chk_residencia',
+    label: 'Comprovante de residência atualizado',
+    required: true,
+    wordTemplateId: 'declaracao_residencia',
+  },
+  {
+    id: 'chk_hipossuf',
+    label: 'Declaração de hipossuficiência (Justiça Gratuita)',
+    required: false,
+    wordTemplateId: 'hipossuficiencia',
+  },
+  {
+    id: 'chk_renda',
+    label: 'Comprovante de renda / contracheques (últimos 3 meses)',
+    required: false,
+  },
+];
+
+export const BASIC_EVERYDAY_DOC_IDS = new Set<string>([
+  'chk_procuracao',
+  'chk_procuracao_especial',
+  'chk_contrato',
+  'chk_rg_cpf',
+  'chk_residencia',
+  'chk_hipossuf',
+  'chk_renda',
+]);
+
+export function isBasicEverydayDoc(item: { id: string }): boolean {
+  return BASIC_EVERYDAY_DOC_IDS.has(item.id);
+}
+
 export const TJPE_ACTIONS_BY_CAUSE: Record<CauseType, ReadonlyArray<TjpeActionDefinition>> = {
   Cível: [
     {
@@ -680,7 +731,27 @@ export function buildChecklistForAction(
 ): ClientDocChecklistItem[] {
   const def = findActionDef(causeType, actionType);
   const source = def?.checklist ?? getActionsForCause('Outro')[0].checklist;
-  return source.map((item) => ({
+  const hasSpecialProcuracao = source.some((item) => item.id === 'chk_procuracao_especial');
+
+  const sortAlpha = (a: ActionChecklistDoc, b: ActionChecklistDoc) =>
+    a.label.localeCompare(b.label, 'pt-BR', { sensitivity: 'base' });
+
+  const mandatorySpecific = source
+    .filter((item) => item.required && !BASIC_EVERYDAY_DOC_IDS.has(item.id))
+    .sort(sortAlpha);
+
+  const optionalSpecific = source
+    .filter((item) => !item.required && !BASIC_EVERYDAY_DOC_IDS.has(item.id))
+    .sort(sortAlpha);
+
+  const basics: ActionChecklistDoc[] = COMMON_BASIC_DOCS.flatMap((doc) => {
+    if (doc.id === 'chk_procuracao' && hasSpecialProcuracao) {
+      return [DOC_PROCURACAO_ESPECIAL];
+    }
+    return [doc];
+  });
+
+  return [...mandatorySpecific, ...basics, ...optionalSpecific].map((item) => ({
     id: item.id,
     label: item.label,
     required: item.required,

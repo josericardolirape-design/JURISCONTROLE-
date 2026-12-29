@@ -27,6 +27,7 @@ import {
   formatCurrency,
   formatDateBr,
   formatDuration,
+  generateProcessUrl,
   getAlertMeta,
   getCaseMissingFields,
   getCasePhones,
@@ -245,6 +246,14 @@ export function CaseDetailModal({
     `Olá ${legalCase.clientName}, aqui é do escritório jurídico referente ao seu processo${legalCase.processNumber ? ` ${legalCase.processNumber}` : ''}.`,
   );
   const processLink = safeExternalUrl(legalCase.processUrl);
+  const originCourt = (legalCase.originCourtCode || '').trim();
+  const originLink = originCourt
+    ? safeExternalUrl(
+        legalCase.originProcessUrl ||
+          generateProcessUrl(originCourt, legalCase.originProcessNumber || ''),
+      )
+    : null;
+  const courtRouteLabel = originCourt ? `${originCourt} → ${legalCase.courtCode}` : legalCase.courtCode;
   const isLocked = legalCase.status === 'Encerrado';
   const causeActions = getActionsForCause(legalCase.causeType);
   const hasLegacyChecklist = isLegacyGenericChecklist(legalCase.docChecklist);
@@ -383,7 +392,7 @@ export function CaseDetailModal({
                 {legalCase.causeType}
                 {legalCase.actionType ? ` (${legalCase.actionType})` : ''}
                 {' · '}
-                {legalCase.courtCode} · {legalCase.status}
+                {courtRouteLabel} · {legalCase.status}
               </p>
             </div>
             <button
@@ -663,13 +672,59 @@ export function CaseDetailModal({
                     )}
                   </dd>
                 </div>
+                {originCourt && (
+                  <div className="px-4 py-3 space-y-1.5 bg-blue-50/40">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <dt className="text-xs font-medium text-blue-900">
+                        Tribunal de origem ({originCourt})
+                      </dt>
+                      {originLink && (
+                        <a
+                          href={originLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0"
+                        >
+                          Abrir no {originCourt}
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </a>
+                      )}
+                    </div>
+                    <dd className="space-y-1">
+                      <div className="flex items-center gap-2 font-mono text-xs text-slate-900 tabular-nums break-all">
+                        {legalCase.originProcessNumber || (
+                          <span className="font-sans text-slate-600">
+                            Sem nº CNJ de origem informado
+                          </span>
+                        )}
+                        {legalCase.originProcessNumber && (
+                          <button
+                            type="button"
+                            onClick={() => void copyText('origin_cnj', legalCase.originProcessNumber || '')}
+                            aria-label={`Copiar número do processo de origem (${originCourt})`}
+                            className="no-print text-slate-400 hover:text-slate-800 shrink-0 cursor-pointer"
+                          >
+                            {copiedField === 'origin_cnj' ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-700" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                      {legalCase.transferReason && (
+                        <p className="text-[11px] text-slate-600">{legalCase.transferReason}</p>
+                      )}
+                    </dd>
+                  </div>
+                )}
                 <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3">
                   <dt className="text-slate-500">Causa / Ação / Tribunal</dt>
                   <dd className="text-xs text-slate-900 sm:text-right">
                     {legalCase.causeType}
                     {legalCase.actionType ? ` — ${legalCase.actionType}` : ''}
                     {' · '}
-                    {legalCase.courtCode} · {legalCase.status}
+                    {courtRouteLabel} · {legalCase.status}
                   </dd>
                 </div>
 

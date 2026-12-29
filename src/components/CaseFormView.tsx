@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRightLeft,
   CalendarClock,
   ChevronDown,
   ChevronUp,
@@ -33,6 +34,7 @@ import {
   mergeActionChecklistPreservingReceived,
 } from '../lib/docChecklist';
 import {
+  buildChecklistForAction,
   findActionDef,
   getActionsForCause,
   getDefaultActionForCause,
@@ -42,6 +44,7 @@ import {
   CAUSE_TYPES,
   SCHEDULE_INTERVALS,
   SCHEMA_LIMITS,
+  TRANSFER_REASONS,
   type CaseFormDraft,
   type CaseStatus,
   type CauseType,
@@ -99,6 +102,12 @@ function makeInitialDraft(
       courtCode: editingCase.courtCode || defaultCourt || 'TJSP',
       processUrl: editingCase.processUrl,
       customUrlLocked: Boolean(editingCase.processUrl),
+      hasCourtTransfer: Boolean(editingCase.originCourtCode?.trim()),
+      originCourtCode: editingCase.originCourtCode || '',
+      originProcessNumber: editingCase.originProcessNumber || '',
+      originProcessUrl: editingCase.originProcessUrl || '',
+      originCustomUrlLocked: Boolean(editingCase.originProcessUrl),
+      transferReason: editingCase.transferReason || '',
       caseValue: editingCase.caseValue,
       feeTotal: editingCase.feeTotal,
       downPayment: editingCase.downPayment,
@@ -126,6 +135,12 @@ function makeInitialDraft(
     courtCode: court,
     processUrl: generateProcessUrl(court, ''),
     customUrlLocked: false,
+    hasCourtTransfer: false,
+    originCourtCode: '',
+    originProcessNumber: '',
+    originProcessUrl: '',
+    originCustomUrlLocked: false,
+    transferReason: '',
     caseValue: 0,
     feeTotal: 0,
     downPayment: 0,
@@ -177,6 +192,10 @@ export function CaseFormView({
     ),
   );
   const [syncChecklistTouched, setSyncChecklistTouched] = useState(false);
+  const [customTransferReason, setCustomTransferReason] = useState<boolean>(() => {
+    const r = editingCase?.transferReason?.trim() || '';
+    return Boolean(r && !TRANSFER_REASONS.slice(0, -1).includes(r as (typeof TRANSFER_REASONS)[number]));
+  });
 
   useEffect(() => {
     setDraft(makeInitialDraft(defaultCourt, editingCase, editingInstallments));
@@ -195,6 +214,10 @@ export function CaseFormView({
       ),
     );
     setSyncChecklistTouched(false);
+    const r = editingCase?.transferReason?.trim() || '';
+    setCustomTransferReason(
+      Boolean(r && !TRANSFER_REASONS.slice(0, -1).includes(r as (typeof TRANSFER_REASONS)[number])),
+    );
   }, [defaultCourt, editingCase, editingInstallments]);
 
   const baseSchedule = useMemo(
@@ -256,6 +279,7 @@ export function CaseFormView({
   const cpfDigits = draft.clientCpf.replace(/\D/g, '');
   const cpfValid = cpfDigits.length === 11 && isValidCpf(draft.clientCpf);
   const externalPreview = safeExternalUrl(draft.processUrl);
+  const originExternalPreview = safeExternalUrl(draft.originProcessUrl);
 
   function updateField<K extends keyof CaseFormDraft>(key: K, value: CaseFormDraft[K]) {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -342,6 +366,66 @@ export function CaseFormView({
     }));
   }
 
+  function handleToggleCourtTransfer(enabled: boolean) {
+    if (!enabled) {
+      setDraft((prev) => ({ ...prev, hasCourtTransfer: false }));
+      return;
+    }
+    setDraft((prev) => {
+      const nextOriginCourt =
+        prev.originCourtCode.trim() || (prev.courtCode === 'TJPE' ? 'TJSP' : 'TJPE');
+      const nextOriginUrl = prev.originCustomUrlLocked
+        ? prev.originProcessUrl
+        : prev.originProcessUrl.trim() || generateProcessUrl(nextOriginCourt, prev.originProcessNumber);
+      const nextReason = prev.transferReason.trim() || TRANSFER_REASONS[0];
+      return {
+        ...prev,
+        hasCourtTransfer: true,
+        originCourtCode: nextOriginCourt,
+        originProcessUrl: nextOriginUrl,
+        transferReason: nextReason,
+      };
+    });
+  }
+
+  function handleOriginProcessNumberChange(raw: string) {
+    const formatted = formatCnjNumber(raw);
+    const inferred = inferCourtFromCnj(formatted);
+    setDraft((prev) => {
+      const nextOriginCourt = inferred || prev.originCourtCode || 'TJPE';
+      const nextOriginUrl = prev.originCustomUrlLocked
+        ? prev.originProcessUrl
+        : generateProcessUrl(nextOriginCourt, formatted);
+      return {
+        ...prev,
+        originProcessNumber: formatted,
+        originCourtCode: nextOriginCourt,
+        originProcessUrl: nextOriginUrl,
+      };
+    });
+  }
+
+  function handleOriginCourtChange(nextOriginCourt: string) {
+    setDraft((prev) => ({
+      ...prev,
+      originCourtCode: nextOriginCourt,
+      originProcessUrl: prev.originCustomUrlLocked
+        ? prev.originProcessUrl
+        : generateProcessUrl(nextOriginCourt, prev.originProcessNumber),
+    }));
+  }
+
+  function handleRegenerateOriginUrl() {
+    setDraft((prev) => {
+      const court = prev.originCourtCode || 'TJPE';
+      return {
+        ...prev,
+        originCustomUrlLocked: false,
+        originProcessUrl: generateProcessUrl(court, prev.originProcessNumber),
+      };
+    });
+  }
+
   function applyDefaultSplitToAll() {
     const next: Record<string, { isSplit: boolean; splits: InstallmentSplit[] }> = {};
     for (const item of baseSchedule) {
@@ -374,6 +458,14 @@ export function CaseFormView({
     }
     if (draft.processUrl.trim() && !SCHEMA_LIMITS.URL_PATTERN.test(draft.processUrl.trim())) {
       setError('O link do processo deve começar com https:// ou http://.');
+      return;
+    }
+    if (
+      draft.hasCourtTransfer &&
+      draft.originProcessUrl.trim() &&
+      !SCHEMA_LIMITS.URL_PATTERN.test(draft.originProcessUrl.trim())
+    ) {
+      setError('O link do tribunal de origem deve começar com https:// ou http://.');
       return;
     }
     if (draft.downPayment > draft.feeTotal && draft.feeTotal > 0) {
@@ -640,7 +732,9 @@ export function CaseFormView({
                 return (
                   <div className="sm:col-span-2 space-y-2">
                     <label className="block text-xs font-medium text-slate-700">
-                      Ação específica (classe TJPE / PJe)
+                      {draft.courtCode === 'TJPE'
+                        ? 'Ação específica (classe TJPE / PJe)'
+                        : 'Ação específica (classe processual · ref. TJPE / PJe)'}
                     </label>
                     <select
                       value={matchesPreset ? draft.actionType : '__custom__'}
@@ -679,7 +773,9 @@ export function CaseFormView({
                         <strong className="text-slate-700">{activeDef.courtHint}</strong>
                         {' · '}
                         Checklist automático da inicial com{' '}
-                        <strong className="text-blue-700">{activeDef.checklist.length} itens</strong>{' '}
+                        <strong className="text-blue-700">
+                          {buildChecklistForAction(draft.causeType, draft.actionType).length} itens
+                        </strong>{' '}
                         (incluindo links para gerar procuração, contrato e declarações em Word).
                       </p>
                     )}
@@ -726,7 +822,7 @@ export function CaseFormView({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Tribunal
+                  {draft.hasCourtTransfer ? 'Tribunal atual (destino)' : 'Tribunal'}
                 </label>
                 <select
                   value={draft.courtCode}
@@ -744,7 +840,9 @@ export function CaseFormView({
               <div className="sm:col-span-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                   <label className="text-xs font-medium text-slate-700">
-                    Link automático para acessar o processo
+                    {draft.hasCourtTransfer
+                      ? `Link automático do tribunal atual (${draft.courtCode})`
+                      : 'Link automático para acessar o processo'}
                   </label>
                   <div className="flex items-center gap-3 text-xs">
                     <button
@@ -785,6 +883,155 @@ export function CaseFormView({
                 <p className="mt-1 text-[11px] text-slate-500">
                   Ao digitar o número CNJ, o sistema identifica o tribunal e monta a URL de consulta automaticamente.
                 </p>
+              </div>
+
+              {/* Remessa / processo iniciado em outro tribunal (ex.: TJPE -> TJSP) */}
+              <div className="sm:col-span-2 pt-2 border-t border-slate-100 space-y-3">
+                <label className="flex items-start gap-2.5 text-xs text-slate-800 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={draft.hasCourtTransfer}
+                    onChange={(e) => handleToggleCourtTransfer(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600 shrink-0"
+                  />
+                  <span className="leading-snug">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                      <ArrowRightLeft className="w-3.5 h-3.5 text-blue-700" />
+                      Este processo começou em outro tribunal (ex.: TJPE → TJSP)
+                    </span>
+                    <span className="block text-[11px] text-slate-500 mt-0.5">
+                      Mantém o link do tribunal atual ({draft.courtCode}) como principal e salva o tribunal de origem como segundo link rápido.
+                    </span>
+                  </span>
+                </label>
+
+                {draft.hasCourtTransfer && (
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                        Tribunal de origem
+                      </label>
+                      <select
+                        value={draft.originCourtCode || 'TJPE'}
+                        onChange={(e) => handleOriginCourtChange(e.target.value)}
+                        className="w-full min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                      >
+                        {COURT_OPTIONS.map((court) => (
+                          <option key={court.code} value={court.code}>
+                            {court.code} ({court.system})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                        Motivo da remessa / vínculo
+                      </label>
+                      <select
+                        value={
+                          customTransferReason
+                            ? 'Outro'
+                            : TRANSFER_REASONS.slice(0, -1).includes(
+                                draft.transferReason as (typeof TRANSFER_REASONS)[number],
+                              )
+                              ? draft.transferReason
+                              : 'Outro'
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === 'Outro') {
+                            setCustomTransferReason(true);
+                            updateField('transferReason', '');
+                          } else {
+                            setCustomTransferReason(false);
+                            updateField('transferReason', val);
+                          }
+                        }}
+                        className="w-full min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                      >
+                        {TRANSFER_REASONS.map((reason) => (
+                          <option key={reason} value={reason}>
+                            {reason}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {(customTransferReason ||
+                      !TRANSFER_REASONS.slice(0, -1).includes(
+                        draft.transferReason as (typeof TRANSFER_REASONS)[number],
+                      )) && (
+                      <div className="sm:col-span-2">
+                        <input
+                          type="text"
+                          maxLength={SCHEMA_LIMITS.MAX_TRANSFER_REASON}
+                          value={draft.transferReason}
+                          onChange={(e) => updateField('transferReason', e.target.value)}
+                          placeholder="Descreva o motivo (ex.: declínio territorial, carta precatória...)"
+                          className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                        />
+                      </div>
+                    )}
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                        Número do processo na origem (CNJ — {draft.originCourtCode || 'TJPE'})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={draft.originProcessNumber}
+                        onChange={(e) => handleOriginProcessNumberChange(e.target.value)}
+                        placeholder="0000000-00.0000.0.00.0000 (opcional)"
+                        className="w-full min-h-[42px] px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <label className="text-xs font-medium text-slate-700">
+                          Link automático do tribunal de origem ({draft.originCourtCode || 'TJPE'})
+                        </label>
+                        <div className="flex items-center gap-3 text-xs">
+                          <button
+                            type="button"
+                            onClick={handleRegenerateOriginUrl}
+                            className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            Regerar link
+                          </button>
+                          {originExternalPreview && (
+                            <a
+                              href={originExternalPreview}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
+                            >
+                              Testar acesso
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                      <input
+                        type="url"
+                        maxLength={SCHEMA_LIMITS.MAX_PROCESS_URL}
+                        value={draft.originProcessUrl}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            originCustomUrlLocked: true,
+                            originProcessUrl: e.target.value,
+                          }))
+                        }
+                        placeholder="https://..."
+                        className="w-full min-h-[42px] px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </section>

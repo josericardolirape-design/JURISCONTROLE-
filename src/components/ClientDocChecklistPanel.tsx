@@ -24,6 +24,7 @@ import {
   buildChecklistForAction,
   findActionDef,
   findWordTemplateForChecklistItem,
+  isBasicEverydayDoc,
   WORD_TEMPLATES,
   type WordTemplateId,
 } from '../lib/tjpeActions';
@@ -246,22 +247,56 @@ export function ClientDocChecklistPanel({
         </div>
       </div>
 
-      {/* Itens do checklist */}
-      <ul className="divide-y divide-slate-200/80 bg-white border border-slate-200 rounded-xl overflow-hidden">
-        {items.length === 0 ? (
-          <li className="p-3 text-xs text-slate-500 text-center">
-            Nenhum item no checklist. Adicione um documento abaixo ou aplique o checklist de {effectiveActionLabel}.
-          </li>
-        ) : (
-          items.map((item) => {
-            const matchedDoc = !item.received
-              ? findMatchingLibraryDoc(item.label, linkedDocuments)
-              : null;
-            const tplId = legalCase ? findWordTemplateForChecklistItem(item.label) : null;
-            const isEditing = editingId === item.id;
+      {/* Itens do checklist agrupados: obrigatórios da ação (A–Z) primeiro, depois básicos cotidianos */}
+      {(() => {
+        const sortAlpha = (a: ClientDocChecklistItem, b: ClientDocChecklistItem) =>
+          a.label.localeCompare(b.label, 'pt-BR', { sensitivity: 'base' });
+        const mandatorySpecific = items
+          .filter((item) => item.required && !isBasicEverydayDoc(item))
+          .sort(sortAlpha);
+        const basicOrder = new Map([
+          ['chk_procuracao', 0],
+          ['chk_procuracao_especial', 0],
+          ['chk_contrato', 1],
+          ['chk_rg_cpf', 2],
+          ['chk_residencia', 3],
+          ['chk_hipossuf', 4],
+          ['chk_renda', 5],
+        ]);
+        const basicEveryday = items
+          .filter((item) => isBasicEverydayDoc(item))
+          .sort((a, b) => (basicOrder.get(a.id) ?? 99) - (basicOrder.get(b.id) ?? 99));
+        const optionalSpecific = items
+          .filter((item) => !item.required && !isBasicEverydayDoc(item))
+          .sort(sortAlpha);
 
-            return (
-              <li key={item.id} className="px-3 py-2.5 space-y-1.5">
+        const sections = [
+          {
+            id: 'mandatory',
+            title: 'Obrigatórios da ação (ordem alfabética)',
+            list: mandatorySpecific,
+          },
+          {
+            id: 'basics',
+            title: 'Necessários no cotidiano (básicos)',
+            list: basicEveryday,
+          },
+          {
+            id: 'optional',
+            title: 'Complementares da ação (quando aplicável)',
+            list: optionalSpecific,
+          },
+        ].filter((s) => s.list.length > 0);
+
+        const renderItemRow = (item: ClientDocChecklistItem) => {
+          const matchedDoc = !item.received
+            ? findMatchingLibraryDoc(item.label, linkedDocuments)
+            : null;
+          const tplId = legalCase ? findWordTemplateForChecklistItem(item.label) : null;
+          const isEditing = editingId === item.id;
+
+          return (
+            <li key={item.id} className="px-3 py-2.5 space-y-1.5">
                 {isEditing ? (
                   <div className="space-y-2">
                     <input
@@ -397,9 +432,34 @@ export function ClientDocChecklistPanel({
                 )}
               </li>
             );
-          })
-        )}
-      </ul>
+        };
+
+        if (items.length === 0) {
+          return (
+            <div className="bg-white border border-slate-200 rounded-xl p-3 text-xs text-slate-500 text-center">
+              Nenhum item no checklist. Adicione um documento abaixo ou aplique o checklist de {effectiveActionLabel}.
+            </div>
+          );
+        }
+
+        return (
+          <div className="space-y-2.5">
+            {sections.map((section) => (
+              <div
+                key={section.id}
+                className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+              >
+                <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200/80 text-[11px] font-semibold text-slate-600">
+                  {section.title} ({section.list.length})
+                </div>
+                <ul className="divide-y divide-slate-200/80">
+                  {section.list.map(renderItemRow)}
+                </ul>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
 
       {/* Gerador rápido de documentos Word (.docx) + vínculo com modelos do Acervo */}
       {legalCase && (

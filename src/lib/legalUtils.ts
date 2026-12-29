@@ -458,6 +458,10 @@ export function exportCasesToCsv(cases: LegalCase[], installments: Installment[]
     'Sua Parte (BRL)',
     'Repasse Colegas (BRL)',
     'Link do Processo',
+    'Tribunal Origem',
+    'Processo Origem (CNJ)',
+    'Motivo Remessa',
+    'Link Origem',
   ];
 
   const escapeCsv = (val: string | number | boolean) => {
@@ -496,6 +500,10 @@ export function exportCasesToCsv(cases: LegalCase[], installments: Installment[]
       lawyerTotal.toFixed(2).replace('.', ','),
       colleaguesTotal.toFixed(2).replace('.', ','),
       safeExternalUrl(c.processUrl) || '',
+      c.originCourtCode || '',
+      c.originProcessNumber || '',
+      c.transferReason || '',
+      safeExternalUrl(c.originProcessUrl || '') || '',
     ]
       .map(escapeCsv)
       .join(';');

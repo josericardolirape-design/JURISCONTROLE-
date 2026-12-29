@@ -108,6 +108,7 @@ export function CasesView({
     const set = new Set<string>();
     for (const c of cases) {
       if (c.courtCode) set.add(c.courtCode);
+      if (c.originCourtCode) set.add(c.originCourtCode);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [cases]);
@@ -165,7 +166,13 @@ export function CasesView({
 
     return cases.filter((c) => {
       if (causeFilter !== 'Todas' && c.causeType !== causeFilter) return false;
-      if (courtFilter !== 'Todos' && c.courtCode !== courtFilter) return false;
+      if (
+        courtFilter !== 'Todos' &&
+        c.courtCode !== courtFilter &&
+        c.originCourtCode !== courtFilter
+      ) {
+        return false;
+      }
 
       if (statusFilter === 'Incompletos') {
         const missing = missingByCase.get(c.id) ?? [];
@@ -191,7 +198,9 @@ export function CasesView({
         phoneMatch ||
         c.clientAddress.toLowerCase().includes(rawTerm) ||
         c.processNumber.toLowerCase().includes(rawTerm) ||
+        (c.originProcessNumber || '').toLowerCase().includes(rawTerm) ||
         c.courtCode.toLowerCase().includes(rawTerm) ||
+        (c.originCourtCode || '').toLowerCase().includes(rawTerm) ||
         c.causeType.toLowerCase().includes(rawTerm) ||
         c.status.toLowerCase().includes(rawTerm) ||
         (c.notes || '').toLowerCase().includes(rawTerm);
@@ -204,7 +213,8 @@ export function CasesView({
           onlyDigits(c.clientCpf).includes(digitTerm) ||
           onlyDigits(c.clientPhone).includes(digitTerm) ||
           phones.some((p) => onlyDigits(p.number).includes(digitTerm)) ||
-          onlyDigits(c.processNumber).includes(digitTerm)
+          onlyDigits(c.processNumber).includes(digitTerm) ||
+          onlyDigits(c.originProcessNumber || '').includes(digitTerm)
         );
       }
 
@@ -502,7 +512,9 @@ export function CasesView({
                                 {c.causeType}
                                 <span className="text-slate-400 mx-1.5">·</span>
                                 <span className="text-xs font-mono text-slate-600">
-                                  {c.courtCode}
+                                  {c.originCourtCode
+                                    ? `${c.originCourtCode} → ${c.courtCode}`
+                                    : c.courtCode}
                                 </span>
                                 {c.status !== 'Encerrado' && !c.actionType?.trim() && (
                                   <span className="ml-1.5 text-[11px] font-medium text-amber-700">
@@ -674,7 +686,11 @@ export function CasesView({
                               {c.clientName}
                             </p>
                             <p className="text-xs text-slate-500 mt-0.5">
-                              {c.causeType} · {c.courtCode} · {c.status}
+                              {c.causeType} ·{' '}
+                              {c.originCourtCode
+                                ? `${c.originCourtCode} → ${c.courtCode}`
+                                : c.courtCode}{' '}
+                              · {c.status}
                               {c.status !== 'Encerrado' && !c.actionType?.trim() && (
                                 <span className="text-amber-700 font-medium"> · Sem ação</span>
                               )}

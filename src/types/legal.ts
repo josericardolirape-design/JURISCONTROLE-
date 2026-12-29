@@ -24,6 +24,15 @@ export const CASE_STATUSES = [
 
 export type CaseStatus = (typeof CASE_STATUSES)[number];
 
+export const TRANSFER_REASONS = [
+  'Remessa / Declínio de competência',
+  'Carta precatória',
+  'Desmembramento',
+  'Redistribuição',
+  'Recurso / Instância superior',
+  'Outro',
+] as const;
+
 export type InstallmentKind = 'sinal' | 'parcela';
 
 export type ScheduleInterval = 'mensal' | 'quinzenal' | 'semanal' | 'bimestral' | 'trimestral';
@@ -52,6 +61,7 @@ export const SCHEMA_LIMITS = {
   MAX_PROCESS_NUMBER: 30,
   MAX_COURT_CODE: 20,
   MAX_PROCESS_URL: 500,
+  MAX_TRANSFER_REASON: 120,
   MAX_NOTES: 4000,
   MAX_LABEL: 40,
   MAX_OFFICE_NAME: 120,
@@ -129,6 +139,10 @@ export interface LegalCase {
   processNumber: string;
   courtCode: string;
   processUrl: string;
+  originCourtCode?: string;
+  originProcessNumber?: string;
+  originProcessUrl?: string;
+  transferReason?: string;
   caseValue: number;
   feeTotal: number;
   downPayment: number;
@@ -309,6 +323,12 @@ export interface CaseFormDraft {
   courtCode: string;
   processUrl: string;
   customUrlLocked: boolean;
+  hasCourtTransfer: boolean;
+  originCourtCode: string;
+  originProcessNumber: string;
+  originProcessUrl: string;
+  originCustomUrlLocked: boolean;
+  transferReason: string;
   caseValue: number;
   feeTotal: number;
   downPayment: number;

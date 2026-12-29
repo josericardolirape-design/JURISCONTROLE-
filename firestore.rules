@@ -210,6 +210,10 @@ service cloud.firestore {
         'processNumber',
         'courtCode',
         'processUrl',
+        'originCourtCode',
+        'originProcessNumber',
+        'originProcessUrl',
+        'transferReason',
         'caseValue',
         'feeTotal',
         'downPayment',
@@ -235,6 +239,10 @@ service cloud.firestore {
       data.processNumber is string && data.processNumber.size() <= 30 &&
       data.courtCode is string && data.courtCode.size() <= 20 &&
       isValidProcessUrl(data.processUrl) &&
+      (!('originCourtCode' in data) || (data.originCourtCode is string && data.originCourtCode.size() <= 20)) &&
+      (!('originProcessNumber' in data) || (data.originProcessNumber is string && data.originProcessNumber.size() <= 30)) &&
+      (!('originProcessUrl' in data) || isValidProcessUrl(data.originProcessUrl)) &&
+      (!('transferReason' in data) || (data.transferReason is string && data.transferReason.size() <= 120)) &&
       isValidMoney(data.caseValue) &&
       isValidMoney(data.feeTotal) &&
       isValidMoney(data.downPayment) &&
@@ -590,6 +598,10 @@ service cloud.firestore {
             'processNumber',
             'courtCode',
             'processUrl',
+            'originCourtCode',
+            'originProcessNumber',
+            'originProcessUrl',
+            'transferReason',
             'caseValue',
             'feeTotal',
             'downPayment',
