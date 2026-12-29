@@ -598,6 +598,12 @@ service cloud.firestore {
             'installmentCount',
             'status',
             'notes',
+            'docChecklist',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'actionType',
+            'docChecklist',
             'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly([

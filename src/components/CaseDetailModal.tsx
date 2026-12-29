@@ -185,6 +185,7 @@ export function CaseDetailModal({
   );
   const [quickActionCustom, setQuickActionCustom] = useState('');
   const [applyingAction, setApplyingAction] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [recState, setRecState] = useState<AudioRecordingState>({
     recording: false,
     elapsedSec: 0,
@@ -195,6 +196,7 @@ export function CaseDetailModal({
   useEffect(() => {
     setQuickAction(legalCase.actionType?.trim() || getDefaultActionForCause(legalCase.causeType));
     setQuickActionCustom('');
+    setActionError(null);
   }, [legalCase.id, legalCase.actionType, legalCase.causeType]);
 
   useEffect(() => {
@@ -258,6 +260,7 @@ export function CaseDetailModal({
       .slice(0, SCHEMA_LIMITS.MAX_ACTION_TYPE);
     if (!chosen) return;
     setApplyingAction(true);
+    setActionError(null);
     try {
       const merged = mergeActionChecklistPreservingReceived(
         legalCase.docChecklist,
@@ -266,6 +269,8 @@ export function CaseDetailModal({
       );
       await onApplyActionType(legalCase.id, chosen, merged);
       setShowChecklist(true);
+    } catch {
+      setActionError('Não foi possível salvar a ação específica neste processo. Tente novamente.');
     } finally {
       setApplyingAction(false);
     }
@@ -780,6 +785,11 @@ export function CaseDetailModal({
                         placeholder="Digite o nome específico da ação..."
                         className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white border border-amber-300 rounded-lg focus:outline-none focus:border-blue-600"
                       />
+                    )}
+                    {actionError && (
+                      <p className="text-[11px] font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                        {actionError}
+                      </p>
                     )}
                     <button
                       type="button"

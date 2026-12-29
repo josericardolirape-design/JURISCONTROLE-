@@ -162,6 +162,12 @@ const LEGACY_CHECKLIST_IDS = new Set([
   'doc_renda',
   'doc_provas',
   'doc_processos_ant',
+  'chk_procuracao',
+  'chk_contrato',
+  'chk_rg_cpf',
+  'chk_residencia',
+  'chk_hipossuf',
+  'chk_renda',
 ]);
 
 export function isLegacyGenericChecklist(items?: ClientDocChecklistItem[]): boolean {
