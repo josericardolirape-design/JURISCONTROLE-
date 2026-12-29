@@ -359,7 +359,7 @@ async function startServer() {
       }
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+        model: 'gemini-3.5-flash-lite',
         input: [
           { type: 'document' as const, mime_type: 'application/pdf', data: cleanBase64 },
           {
@@ -372,7 +372,7 @@ async function startServer() {
               'Extraia a referência jurídica principal (lei, artigo, súmula, tribunal/número de acórdão) apenas se aparecer claramente; senão deixe vazio. ' +
               'Crie de 2 a 6 palavras-chave curtas em português. ' +
               'Escreva um resumo objetivo de 1 a 2 frases (máx. 360 caracteres) explicando do que trata o documento e quando usá-lo. ' +
-              'No campo content, traga os principais trechos úteis, teses ou um resumo estruturado (máx. 3.500 caracteres), bem formatado em português para busca e cópia rápida.',
+              'No campo content, traga os principais trechos úteis, teses ou um resumo estruturado (máx. 2.000 caracteres), bem formatado em português para busca e cópia rápida.',
           },
         ],
         response_format: {
@@ -396,7 +396,7 @@ async function startServer() {
             required: ['title', 'area', 'category', 'reference', 'tags', 'summary', 'content'],
           },
         },
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'minimal' },
         store: false,
       });
 

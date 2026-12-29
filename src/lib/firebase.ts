@@ -18,9 +18,11 @@ export const auth = getAuth(app);
 
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
 
-// Provider leve para login inicial (sem exigir escopo do Google Drive na entrada)
+// Inclui escopo do Google Drive já no login para conectar automaticamente sem pedir segunda autorização
 export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+for (const scope of DRIVE_SCOPES) {
+  googleProvider.addScope(scope);
+}
 
 const REDIRECT_PENDING_KEY = 'juriscontrole_google_redirect_pending';
 const REDIRECT_MAX_AGE_MS = 5 * 60 * 1000;
@@ -204,11 +206,10 @@ export async function authorizeGoogleDrive(loginHint?: string): Promise<{
   for (const scope of DRIVE_SCOPES) {
     provider.addScope(scope);
   }
-  provider.setCustomParameters(
-    loginHint
-      ? { prompt: 'select_account', login_hint: loginHint }
-      : { prompt: 'select_account' },
-  );
+  const effectiveHint = loginHint || auth.currentUser?.email || undefined;
+  if (effectiveHint) {
+    provider.setCustomParameters({ login_hint: effectiveHint });
+  }
 
   const result = await signInWithPopup(auth, provider);
   const credential = GoogleAuthProvider.credentialFromResult(result);

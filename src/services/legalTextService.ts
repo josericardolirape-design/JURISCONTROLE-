@@ -53,7 +53,7 @@ export async function analyzeLegalTextPdf(
       throw new Error('Faça login novamente para analisar o PDF automaticamente.');
     }
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 45000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 60000);
     try {
       return await fetch('/api/analyze-legal-text', {
         method: 'POST',
