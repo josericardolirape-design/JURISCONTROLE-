@@ -287,6 +287,13 @@ service cloud.firestore {
         'paidAt',
         'isSplit',
         'splits',
+        'receiptNumber',
+        'paymentMethod',
+        'payerName',
+        'payerDocument',
+        'payerAddress',
+        'receiptNotes',
+        'receiptIssuedAt',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -305,6 +312,13 @@ service cloud.firestore {
       ((data.paid == true && isValidStrictDateString(data.paidAt)) || (data.paid == false && data.paidAt == '')) &&
       (!('isSplit' in data) || data.isSplit is bool) &&
       (!('splits' in data) || isValidSplitsList(data.splits)) &&
+      (!('receiptNumber' in data) || (data.receiptNumber is int && data.receiptNumber >= 0 && data.receiptNumber <= 999999999)) &&
+      (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod in ['', 'Pix', 'Transferência / TED', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito', 'Boleto', 'Cheque', 'Outro'])) &&
+      (!('payerName' in data) || (data.payerName is string && data.payerName.size() <= 120)) &&
+      (!('payerDocument' in data) || (data.payerDocument is string && data.payerDocument.size() <= 20 && data.payerDocument.matches('^$|^[0-9.\\-/ ]+$'))) &&
+      (!('payerAddress' in data) || (data.payerAddress is string && data.payerAddress.size() <= 260)) &&
+      (!('receiptNotes' in data) || (data.receiptNotes is string && data.receiptNotes.size() <= 500)) &&
+      (!('receiptIssuedAt' in data) || isValidDateString(data.receiptIssuedAt)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -475,6 +489,7 @@ service cloud.firestore {
         'alertDaysAhead',
         'defaultCourt',
         'printSettings',
+        'lastReceiptNumber',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -485,6 +500,7 @@ service cloud.firestore {
       data.alertDaysAhead is int && data.alertDaysAhead >= 1 && data.alertDaysAhead <= 60 &&
       data.defaultCourt is string && data.defaultCourt.size() <= 20 &&
       (!('printSettings' in data) || isValidPrintSettings(data.printSettings)) &&
+      (!('lastReceiptNumber' in data) || (data.lastReceiptNumber is int && data.lastReceiptNumber >= 0 && data.lastReceiptNumber <= 999999999)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -699,7 +715,22 @@ service cloud.firestore {
             'isSplit',
             'splits',
             'updatedAt'
-          ])
+          ]) ||
+          (
+            incoming().paid == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'paid',
+              'paidAt',
+              'receiptNumber',
+              'paymentMethod',
+              'payerName',
+              'payerDocument',
+              'payerAddress',
+              'receiptNotes',
+              'receiptIssuedAt',
+              'updatedAt'
+            ])
+          )
         );
 
       allow delete: if isSignedIn() && isValidId(installmentId) && existing().ownerId == request.auth.uid;
@@ -886,14 +917,21 @@ service cloud.firestore {
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'officeName',
-          'oabNumber',
-          'alertDaysAhead',
-          'defaultCourt',
-          'printSettings',
-          'updatedAt'
-        ]);
+        (!('lastReceiptNumber' in incoming()) || incoming().lastReceiptNumber >= existing().get('lastReceiptNumber', 0)) &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'officeName',
+            'oabNumber',
+            'alertDaysAhead',
+            'defaultCourt',
+            'printSettings',
+            'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'lastReceiptNumber',
+            'updatedAt'
+          ])
+        );
 
       allow delete: if isOwner(userId) && isValidId(userId);
     }

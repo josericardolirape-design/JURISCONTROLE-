@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Plus,
   Printer,
+  Receipt,
   RotateCcw,
   Search,
   Users,
@@ -21,6 +22,7 @@ import {
   getSplitBreakdown,
   getWhatsappPhone,
 } from '../lib/legalUtils';
+import { formatReceiptNumber } from '../lib/receiptGenerator';
 import type { Installment, LegalCase } from '../types/legal';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -37,6 +39,7 @@ interface FinanceViewProps {
   onOpenScanner: () => void;
   onOpenColleaguesModal: () => void;
   onOpenAlertPopup: () => void;
+  onOpenReceipt: (inst: Installment) => void;
 }
 
 interface RecipientRow {
@@ -79,6 +82,7 @@ export function FinanceView({
   onOpenScanner,
   onOpenColleaguesModal,
   onOpenAlertPopup,
+  onOpenReceipt,
 }: FinanceViewProps) {
   const [tab, setTab] = useState<FinanceTab>('resumo');
   const [parcelasFilter, setParcelasFilter] = useState<ParcelasFilter>('abertas');
@@ -307,6 +311,20 @@ export function FinanceView({
                 <span className="font-mono">{phone}</span>
               </>
             )}
+            {inst.paid && inst.receiptNumber && inst.receiptNumber > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono font-semibold text-blue-700">
+                  Recibo {formatReceiptNumber(inst.receiptNumber, inst.receiptIssuedAt || inst.paidAt)}
+                </span>
+              </>
+            )}
+            {inst.paid && inst.paymentMethod && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{inst.paymentMethod}</span>
+              </>
+            )}
           </p>
           {hasSplit && inst.splits && bd && (
             <p className="text-[11px] text-slate-600 tabular-nums">
@@ -335,14 +353,31 @@ export function FinanceView({
             </a>
           )}
           {inst.paid ? (
-            <button
-              type="button"
-              onClick={() => onTogglePaid(inst, false)}
-              className="btn-soft-3d min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer no-print"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reabrir
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0 no-print">
+              <button
+                type="button"
+                onClick={() => onOpenReceipt(inst)}
+                title={
+                  inst.receiptNumber
+                    ? `Abrir recibo nº ${formatReceiptNumber(inst.receiptNumber, inst.receiptIssuedAt || inst.paidAt)}`
+                    : 'Emitir recibo de pagamento'
+                }
+                className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Receipt className="w-3.5 h-3.5 shrink-0" />
+                {inst.receiptNumber
+                  ? `Recibo #${String(inst.receiptNumber).padStart(4, '0')}`
+                  : 'Recibo'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onTogglePaid(inst, false)}
+                className="btn-soft-3d min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reabrir
+              </button>
+            </div>
           ) : (
             <button
               type="button"

@@ -6,6 +6,7 @@ import {
   getDocs,
   limit,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -21,6 +22,7 @@ import {
 import {
   CAUSE_TYPES,
   LEGAL_TEXT_CATEGORIES,
+  PAYMENT_METHODS,
   SCHEMA_LIMITS,
   type CaseAudio,
   type CaseDocument,
@@ -39,6 +41,7 @@ import {
   type LegalCase,
   type LegalText,
   type LegalTextCategory,
+  type PaymentMethod,
   type PrintSettings,
   type UserPreference,
 } from '../types/legal';
@@ -587,6 +590,128 @@ export async function updateInstallmentFields(
       isSplit: splitPayload.isSplit,
       splits: splitPayload.splits,
       updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export interface SaveReceiptPayload {
+  payerName: string;
+  payerDocument: string;
+  payerAddress: string;
+  paymentMethod: PaymentMethod | '';
+  paidAt: string;
+  receiptIssuedAt: string;
+  receiptNotes: string;
+}
+
+export async function saveInstallmentReceipt(
+  uid: string,
+  installment: Installment,
+  payload: SaveReceiptPayload,
+): Promise<{
+  receiptNumber: number;
+  lastReceiptNumber: number;
+  payerName: string;
+  payerDocument: string;
+  payerAddress: string;
+  paymentMethod: PaymentMethod | '';
+  paidAt: string;
+  receiptIssuedAt: string;
+  receiptNotes: string;
+}> {
+  const path = `installments/${installment.id}`;
+  const cleanPayerName = sanitizeString(payload.payerName, SCHEMA_LIMITS.MAX_CLIENT_NAME);
+  const rawDoc = (payload.payerDocument || '').trim().slice(0, SCHEMA_LIMITS.MAX_PAYER_DOCUMENT);
+  const cleanPayerDocument = SCHEMA_LIMITS.PAYER_DOCUMENT_PATTERN.test(rawDoc) ? rawDoc : '';
+  const cleanPayerAddress = sanitizeString(payload.payerAddress, SCHEMA_LIMITS.MAX_ADDRESS);
+  const cleanPaymentMethod: PaymentMethod | '' = (PAYMENT_METHODS as readonly string[]).includes(
+    payload.paymentMethod,
+  )
+    ? (payload.paymentMethod as PaymentMethod)
+    : '';
+  const today = getTodayIso();
+  const cleanPaidAt = SCHEMA_LIMITS.DATE_PATTERN.test(payload.paidAt)
+    ? payload.paidAt
+    : SCHEMA_LIMITS.DATE_PATTERN.test(installment.paidAt)
+      ? installment.paidAt
+      : today;
+  const cleanIssuedAt = SCHEMA_LIMITS.DATE_PATTERN.test(payload.receiptIssuedAt)
+    ? payload.receiptIssuedAt
+    : today;
+  const cleanNotes = sanitizeString(payload.receiptNotes, SCHEMA_LIMITS.MAX_RECEIPT_NOTES);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const instRef = doc(db, 'installments', installment.id);
+      const userRef = doc(db, 'users', uid);
+
+      const instSnap = await tx.get(instRef);
+      if (!instSnap.exists()) {
+        throw new Error('Parcela não encontrada.');
+      }
+      const currentData = instSnap.data() as Omit<Installment, 'id'>;
+      const existingNum =
+        typeof currentData.receiptNumber === 'number' && currentData.receiptNumber > 0
+          ? currentData.receiptNumber
+          : 0;
+
+      const userSnap = await tx.get(userRef);
+      const currentCounter = userSnap.exists()
+        ? Math.max(0, Math.round(Number(userSnap.data().lastReceiptNumber || 0)))
+        : 0;
+
+      let receiptNumber = existingNum;
+      let nextCounter = currentCounter;
+
+      if (receiptNumber <= 0) {
+        receiptNumber = Math.min(SCHEMA_LIMITS.MAX_RECEIPT_NUMBER, currentCounter + 1);
+        nextCounter = receiptNumber;
+
+        if (userSnap.exists()) {
+          tx.update(userRef, {
+            lastReceiptNumber: nextCounter,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(userRef, {
+            ownerId: uid,
+            officeName: '',
+            oabNumber: '',
+            alertDaysAhead: 7,
+            defaultCourt: 'TJSP',
+            lastReceiptNumber: nextCounter,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      tx.update(instRef, {
+        paid: true,
+        paidAt: cleanPaidAt,
+        receiptNumber,
+        paymentMethod: cleanPaymentMethod,
+        payerName: cleanPayerName,
+        payerDocument: cleanPayerDocument,
+        payerAddress: cleanPayerAddress,
+        receiptNotes: cleanNotes,
+        receiptIssuedAt: cleanIssuedAt,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        receiptNumber,
+        lastReceiptNumber: nextCounter,
+        payerName: cleanPayerName,
+        payerDocument: cleanPayerDocument,
+        payerAddress: cleanPayerAddress,
+        paymentMethod: cleanPaymentMethod,
+        paidAt: cleanPaidAt,
+        receiptIssuedAt: cleanIssuedAt,
+        receiptNotes: cleanNotes,
+      };
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

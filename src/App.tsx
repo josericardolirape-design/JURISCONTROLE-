@@ -24,6 +24,7 @@ import { LibraryView } from './components/LibraryView';
 import { LoginView } from './components/LoginView';
 import { PrintChrome } from './components/PrintChrome';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { ReceiptModal } from './components/ReceiptModal';
 import { SettingsView } from './components/SettingsView';
 import {
   auth,
@@ -43,6 +44,7 @@ import {
 import { computeFileSha256, findDuplicateMatch } from './lib/fileHash';
 import { matchDocumentToCases } from './lib/documentMatcher';
 import { classifyAlert, getTodayIso } from './lib/legalUtils';
+import { formatReceiptNumber } from './lib/receiptGenerator';
 import { getDocumentBlob, saveDocumentBlob } from './services/docStore';
 import { identifyDocumentBlob } from './services/documentService';
 import { downloadDriveFileBlob, uploadFileToDrive } from './services/driveService';
@@ -64,6 +66,7 @@ import {
   deleteColleague,
   deleteLegalText,
   fetchAllLegalData,
+  saveInstallmentReceipt,
   saveUserPreferences,
   toggleInstallmentPaid,
   toggleLegalTextFavorite,
@@ -99,6 +102,7 @@ import type {
   InstallmentSplit,
   LegalCase,
   LegalText,
+  PaymentMethod,
   PrintSettings,
   UserPreference,
 } from './types/legal';
@@ -139,6 +143,8 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [toastAction, setToastAction] = useState<{ label: string; onClick: () => void } | null>(null);
+  const [receiptInstId, setReceiptInstId] = useState<string | null>(null);
 
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
   const [selectedCaseMode, setSelectedCaseMode] = useState<CaseDetailMode>('processo');
@@ -154,12 +160,25 @@ export default function App() {
   const alertDaysAhead = preferences?.alertDaysAhead ?? 7;
   const defaultCourt = preferences?.defaultCourt ?? 'TJSP';
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((curr) => (curr === msg ? null : curr));
-    }, 2800);
-  }, []);
+  const showToast = useCallback(
+    (msg: string, action?: { label: string; onClick: () => void }) => {
+      setToast(msg);
+      setToastAction(action ?? null);
+      window.setTimeout(
+        () => {
+          setToast((curr) => {
+            if (curr === msg) {
+              setToastAction(null);
+              return null;
+            }
+            return curr;
+          });
+        },
+        action ? 6000 : 2800,
+      );
+    },
+    [],
+  );
 
   useEffect(() => {
     let active = true;
@@ -247,6 +266,8 @@ export default function App() {
       setDataLoadedOnce(false);
       setAudioActive(false);
       setFocusSectionOnOpen(null);
+      setReceiptInstId(null);
+      setToastAction(null);
       return;
     }
     void loadData(user.uid);
@@ -304,6 +325,19 @@ export default function App() {
   const selectedInstallments = useMemo(
     () => (selectedCase ? installments.filter((i) => i.caseId === selectedCase.id) : []),
     [installments, selectedCase],
+  );
+
+  const receiptInstallment = useMemo(
+    () => (receiptInstId ? installments.find((i) => i.id === receiptInstId) ?? null : null),
+    [installments, receiptInstId],
+  );
+
+  const receiptCase = useMemo(
+    () =>
+      receiptInstallment
+        ? cases.find((c) => c.id === receiptInstallment.caseId) ?? null
+        : null,
+    [cases, receiptInstallment],
   );
 
   const selectedNotes = useMemo(
@@ -440,11 +474,60 @@ export default function App() {
     try {
       await toggleInstallmentPaid(inst, nextPaid, parent);
       await loadData(user.uid);
-      showToast(nextPaid ? 'Pagamento registrado.' : 'Parcela reaberta.');
+      if (nextPaid) {
+        showToast('Pagamento registrado.', {
+          label: 'Emitir recibo',
+          onClick: () => setReceiptInstId(inst.id),
+        });
+      } else {
+        showToast('Parcela reaberta.');
+      }
     } catch (err) {
       console.error(err);
       setDataError('Não foi possível atualizar o status da parcela.');
     }
+  }
+
+  async function handleSaveReceipt(
+    inst: Installment,
+    payload: {
+      payerName: string;
+      payerDocument: string;
+      payerAddress: string;
+      paymentMethod: PaymentMethod | '';
+      paidAt: string;
+      receiptIssuedAt: string;
+      receiptNotes: string;
+    },
+  ): Promise<Installment> {
+    if (!user) throw new Error('Sessão expirada');
+    const saved = await saveInstallmentReceipt(user.uid, inst, payload);
+    const updatedInst: Installment = {
+      ...inst,
+      paid: true,
+      paidAt: saved.paidAt,
+      receiptNumber: saved.receiptNumber,
+      paymentMethod: saved.paymentMethod,
+      payerName: saved.payerName,
+      payerDocument: saved.payerDocument,
+      payerAddress: saved.payerAddress,
+      receiptNotes: saved.receiptNotes,
+      receiptIssuedAt: saved.receiptIssuedAt,
+    };
+    setInstallments((prev) => prev.map((item) => (item.id === inst.id ? updatedInst : item)));
+    setPreferences((prev) =>
+      prev
+        ? { ...prev, lastReceiptNumber: saved.lastReceiptNumber }
+        : {
+            ownerId: user.uid,
+            officeName: '',
+            oabNumber: '',
+            alertDaysAhead: 7,
+            defaultCourt: 'TJSP',
+            lastReceiptNumber: saved.lastReceiptNumber,
+          },
+    );
+    return updatedInst;
   }
 
   async function handleSaveGeneralNotes(caseId: string, notes: string) {
@@ -1636,20 +1719,24 @@ export default function App() {
           <PrintChrome
             preferences={preferences}
             moduleLabel={
-              selectedCase
-                ? 'Dossiê do Processo'
-                : view === 'financeiro'
-                  ? 'Financeiro'
-                  : view === 'clientes'
-                    ? 'Cadastro de Clientes'
-                    : view === 'config'
-                      ? 'Teste de Impressão'
-                      : 'Processos'
+              receiptInstallment
+                ? 'Recibo de Pagamento'
+                : selectedCase
+                  ? 'Dossiê do Processo'
+                  : view === 'financeiro'
+                    ? 'Financeiro'
+                    : view === 'clientes'
+                      ? 'Cadastro de Clientes'
+                      : view === 'config'
+                        ? 'Teste de Impressão'
+                        : 'Processos'
             }
             referenceLabel={
-              selectedCase
-                ? `${selectedCase.clientName}${selectedCase.processNumber ? ` (${selectedCase.processNumber})` : ''}`
-                : pageHeading
+              receiptInstallment
+                ? `${formatReceiptNumber(receiptInstallment.receiptNumber, receiptInstallment.receiptIssuedAt || receiptInstallment.paidAt)} — ${receiptInstallment.payerName || receiptInstallment.clientName}`
+                : selectedCase
+                  ? `${selectedCase.clientName}${selectedCase.processNumber ? ` (${selectedCase.processNumber})` : ''}`
+                  : pageHeading
             }
           />
           <main className="print-main-container flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-24 lg:pb-10">
@@ -1755,6 +1842,7 @@ export default function App() {
                   onOpenScanner={() => openScanner(null)}
                   onOpenColleaguesModal={() => setColleaguesModalOpen(true)}
                   onOpenAlertPopup={() => setAlertPopupMode('manual')}
+                  onOpenReceipt={(inst) => setReceiptInstId(inst.id)}
                 />
               )}
 
@@ -1871,6 +1959,7 @@ export default function App() {
           onOpenAcervo={() => setView('acervo')}
           onNotify={showToast}
           onOpenColleaguesModal={() => setColleaguesModalOpen(true)}
+          onOpenReceipt={(inst) => setReceiptInstId(inst.id)}
         />
       )}
 
@@ -1923,13 +2012,39 @@ export default function App() {
         />
       )}
 
+      {/* Modal de emissão / edição de recibo de pagamento */}
+      {receiptInstallment && (
+        <ReceiptModal
+          installment={receiptInstallment}
+          legalCase={receiptCase}
+          preferences={preferences}
+          onSaveReceipt={handleSaveReceipt}
+          onClose={() => setReceiptInstId(null)}
+          onNotify={(msg) => showToast(msg)}
+        />
+      )}
+
       {/* Toast discreto */}
       {toast && (
         <div
           role="status"
-          className="no-print fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium shadow-lg whitespace-nowrap"
+          className="no-print fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium shadow-lg whitespace-nowrap flex items-center gap-3"
         >
-          {toast}
+          <span>{toast}</span>
+          {toastAction && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toastAction.onClick;
+                setToast(null);
+                setToastAction(null);
+                fn();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+            >
+              {toastAction.label}
+            </button>
+          )}
         </div>
       )}
     </div>

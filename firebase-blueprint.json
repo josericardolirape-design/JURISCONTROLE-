@@ -245,6 +245,52 @@
           "type": "array",
           "description": "Lista limitada (máx. 10) de colegas e percentuais de rateio nesta parcela."
         },
+        "receiptNumber": {
+          "type": "number",
+          "description": "Número sequencial automático do recibo de pagamento emitido pelo escritório."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": [
+            "",
+            "Pix",
+            "Transferência / TED",
+            "Dinheiro",
+            "Cartão de crédito",
+            "Cartão de débito",
+            "Boleto",
+            "Cheque",
+            "Outro"
+          ],
+          "description": "Forma de pagamento registrada no recibo."
+        },
+        "payerName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nome completo ou razão social do pagante."
+        },
+        "payerDocument": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^$|^[0-9.\\-/ ]+$",
+          "description": "CPF ou CNPJ do pagante."
+        },
+        "payerAddress": {
+          "type": "string",
+          "maxLength": 260,
+          "description": "Endereço do pagante."
+        },
+        "receiptNotes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Observação complementar exibida no recibo."
+        },
+        "receiptIssuedAt": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Data de emissão do recibo (YYYY-MM-DD)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -584,6 +630,10 @@
             "printPathTemplate": { "type": "string", "maxLength": 160 },
             "printHeaderText": { "type": "string", "maxLength": 180 }
           }
+        },
+        "lastReceiptNumber": {
+          "type": "number",
+          "description": "Último número sequencial de recibo emitido pelo escritório."
         },
         "createdAt": {
           "type": "string",

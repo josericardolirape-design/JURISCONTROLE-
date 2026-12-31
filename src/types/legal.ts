@@ -35,6 +35,19 @@ export const TRANSFER_REASONS = [
 
 export type InstallmentKind = 'sinal' | 'parcela';
 
+export const PAYMENT_METHODS = [
+  'Pix',
+  'Transferência / TED',
+  'Dinheiro',
+  'Cartão de crédito',
+  'Cartão de débito',
+  'Boleto',
+  'Cheque',
+  'Outro',
+] as const;
+
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
 export type ScheduleInterval = 'mensal' | 'quinzenal' | 'semanal' | 'bimestral' | 'trimestral';
 
 export const SCHEDULE_INTERVALS: Array<{ id: ScheduleInterval; label: string }> = [
@@ -95,6 +108,10 @@ export const SCHEMA_LIMITS = {
   MAX_WATERMARK_OPACITY: 40,
   MAX_PRINT_PATH_TEMPLATE: 160,
   MAX_PRINT_HEADER_TEXT: 180,
+  MAX_PAYER_DOCUMENT: 20,
+  PAYER_DOCUMENT_PATTERN: /^$|^[0-9.\-/ ]+$/,
+  MAX_RECEIPT_NOTES: 500,
+  MAX_RECEIPT_NUMBER: 999999999,
 } as const;
 
 export interface Colleague {
@@ -172,6 +189,13 @@ export interface Installment {
   paidAt: string;
   isSplit?: boolean;
   splits?: InstallmentSplit[];
+  receiptNumber?: number;
+  paymentMethod?: PaymentMethod | '';
+  payerName?: string;
+  payerDocument?: string;
+  payerAddress?: string;
+  receiptNotes?: string;
+  receiptIssuedAt?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -196,6 +220,7 @@ export interface UserPreference {
   alertDaysAhead: number;
   defaultCourt: string;
   printSettings?: PrintSettings;
+  lastReceiptNumber?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

@@ -11,6 +11,7 @@ import {
   Mic,
   Paperclip,
   Printer,
+  Receipt,
   Square,
   Trash2,
   X,
@@ -36,6 +37,7 @@ import {
   parseCurrencyInput,
   safeExternalUrl,
 } from '../lib/legalUtils';
+import { formatReceiptNumber } from '../lib/receiptGenerator';
 import {
   SCHEMA_LIMITS,
   type CaseAudio,
@@ -134,6 +136,7 @@ interface CaseDetailModalProps {
   onOpenAcervo?: () => void;
   onNotify?: (msg: string) => void;
   onOpenColleaguesModal: () => void;
+  onOpenReceipt?: (inst: Installment) => void;
 }
 
 export function CaseDetailModal({
@@ -175,6 +178,7 @@ export function CaseDetailModal({
   onOpenAcervo,
   onNotify,
   onOpenColleaguesModal,
+  onOpenReceipt,
 }: CaseDetailModalProps) {
   const audiosSectionRef = useRef<HTMLDivElement | null>(null);
   const docsSectionRef = useRef<HTMLDivElement | null>(null);
@@ -1139,7 +1143,24 @@ export function CaseDetailModal({
                                 <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
                                   {formatCurrency(inst.amount)}
                                 </span>
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                  {inst.paid && onOpenReceipt && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenReceipt(inst)}
+                                      title={
+                                        inst.receiptNumber
+                                          ? `Abrir recibo nº ${formatReceiptNumber(inst.receiptNumber, inst.receiptIssuedAt || inst.paidAt)}`
+                                          : 'Emitir recibo de pagamento'
+                                      }
+                                      className="no-print min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                                    >
+                                      <Receipt className="w-3.5 h-3.5 shrink-0" />
+                                      {inst.receiptNumber
+                                        ? `Recibo #${String(inst.receiptNumber).padStart(4, '0')}`
+                                        : 'Recibo'}
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => startEditInstallment(inst)}
