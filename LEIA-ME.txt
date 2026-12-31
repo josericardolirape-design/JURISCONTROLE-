@@ -1,0 +1,12 @@
+﻿LEIA-ME — PASTA DO JURISCONTROLE
+
+Esta pasta foi criada para o projeto JURISCONTROLE (NÃO é Controle Selos / NÃO é Financeiro Selo).
+
+Conteúdo:
+- Cópia do código do repositório público: https://github.com/josericardolirape-design/JURISCONTROLE-.git
+- PROMPT-GOOGLE-AI-STUDIO.md: prompt pronto para colar no Google AI Studio.
+
+Importante:
+- Nenhuma alteração foi enviada ao GitHub.
+- As mudanças feitas anteriormente na pasta "FINANCEIRO-SELOS-E-OS--main" foram em OUTRO projeto local (nome de pasta confuso) e NÃO são o JURISCONTROLE do GitHub.
+- Antes de fazer push, confirme que o repo remoto é o JURISCONTROLE-.git.

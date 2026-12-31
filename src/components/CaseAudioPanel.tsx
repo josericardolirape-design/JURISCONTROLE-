@@ -154,6 +154,19 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
         URL.revokeObjectURL(playingUrlRef.current);
         playingUrlRef.current = null;
       }
+      if (timerRef.current) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try { mediaRecorderRef.current.stop(); } catch { /* ignore */ }
+      }
+      if (mediaStreamRef.current) {
+        for (const track of mediaStreamRef.current.getTracks()) {
+          try { track.stop(); } catch { /* ignore */ }
+        }
+        mediaStreamRef.current = null;
+      }
     };
   }, []);
   const [missingLocalId, setMissingLocalId] = useState<string | null>(null);
