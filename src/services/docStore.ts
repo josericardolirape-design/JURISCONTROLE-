@@ -3,10 +3,14 @@ const DB_NAME = 'juriscontrole_docs_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'files';
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openDocsDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise((resolve, reject) => {
     if (typeof window === 'undefined' || !('indexedDB' in window)) {
-      reject(new Error('IndexedDB indisponível neste navegador.'));
+      cachedDbPromise = null;
+      reject(new Error('IndexedDB indispon?vel neste navegador.'));
       return;
     }
     const request = window.indexedDB.open(DB_NAME, DB_VERSION);
@@ -16,9 +20,23 @@ function openDocsDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Falha ao abrir biblioteca local.'));
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      db.onversionchange = () => {
+        try { db.close(); } catch { /* ignore */ }
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      cachedDbPromise = null;
+      reject(request.error ?? new Error('Falha ao abrir biblioteca local.'));
+    };
   });
+  return cachedDbPromise;
 }
 
 export async function saveDocumentBlob(id: string, blob: Blob): Promise<void> {
@@ -30,9 +48,8 @@ export async function saveDocumentBlob(id: string, blob: Blob): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('Falha ao salvar documento localmente.'));
     });
-    db.close();
   } catch {
-    // Mantém app funcional mesmo se modo privado bloquear IndexedDB
+    // Mant?m app funcional mesmo se modo privado bloquear IndexedDB
   }
 }
 
@@ -48,7 +65,6 @@ export async function getDocumentBlob(id: string): Promise<Blob | null> {
       };
       req.onerror = () => reject(req.error ?? new Error('Falha ao ler documento local.'));
     });
-    db.close();
     return blob;
   } catch {
     return null;
@@ -64,9 +80,8 @@ export async function deleteDocumentBlob(id: string): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('Falha ao apagar documento local.'));
     });
-    db.close();
   } catch {
-    // Ignora falha local de remoção
+    // Ignora falha local de remo??o
   }
 }
 
@@ -83,8 +98,7 @@ export async function deleteDocumentBlobs(ids: string[]): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('Falha ao remover documentos locais.'));
     });
-    db.close();
   } catch {
-    // Ignora falha local de remoção
+    // Ignora falha local de remo??o
   }
 }

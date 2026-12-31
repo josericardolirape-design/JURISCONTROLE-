@@ -142,6 +142,20 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
   const [error, setError] = useState<string | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [playingUrl, setPlayingUrl] = useState<string | null>(null);
+  const playingUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    playingUrlRef.current = playingUrl;
+  }, [playingUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (playingUrlRef.current) {
+        URL.revokeObjectURL(playingUrlRef.current);
+        playingUrlRef.current = null;
+      }
+    };
+  }, []);
   const [missingLocalId, setMissingLocalId] = useState<string | null>(null);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);

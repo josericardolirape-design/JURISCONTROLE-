@@ -18,11 +18,8 @@ export const auth = getAuth(app);
 
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
 
-// Inclui escopo do Google Drive já no login para conectar automaticamente sem pedir segunda autorização
+// Login Google b?sico (sem escopo do Drive). O escopo do Drive ? solicitado apenas quando necess?rio.
 export const googleProvider = new GoogleAuthProvider();
-for (const scope of DRIVE_SCOPES) {
-  googleProvider.addScope(scope);
-}
 
 const REDIRECT_PENDING_KEY = 'juriscontrole_google_redirect_pending';
 const REDIRECT_MAX_AGE_MS = 5 * 60 * 1000;
@@ -271,32 +268,29 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth.currentUser?.uid ? '[redacted]' : null,
+      email: auth.currentUser?.email ? '[redacted]' : null,
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+      isAnonymous: auth.currentUser?.isAnonymous ?? null,
+      tenantId: auth.currentUser?.tenantId ?? null,
       providerInfo:
         auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
+          providerId: provider.providerId ?? null,
+          email: provider.email ? '[redacted]' : null,
         })) || [],
     },
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  // Evita vazar PII no console.
+  console.error('Firestore Error:', {
+    error: errInfo.error,
+    operationType,
+    path,
+    emailVerified: errInfo.authInfo.emailVerified ?? null,
+    isAnonymous: errInfo.authInfo.isAnonymous ?? null,
+  });
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-void testConnection();
+// Conex?o Firestore ? validada pelos fluxos reais do app (evita leitura desnecess?ria em /test/connection).

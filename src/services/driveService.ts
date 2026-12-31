@@ -130,6 +130,10 @@ export async function uploadFileToDrive(params: {
   customFolderId?: string;
   clientFolder?: { name: string; cpf: string };
 }): Promise<DriveFileItem> {
+  const MAX_DRIVE_UPLOAD_BYTES = 25 * 1024 * 1024;
+  if (params.blob.size > MAX_DRIVE_UPLOAD_BYTES) {
+    throw new Error('Arquivo muito grande para envio ao Google Drive (limite 25 MB).');
+  }
   const folderId = params.clientFolder
     ? await findOrCreateClientFolder(
         params.clientFolder.name,
