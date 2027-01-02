@@ -267,7 +267,9 @@ export async function fetchAllLegalData(uid: string): Promise<{
       .map((d) => ({ id: d.id, ...(d.data() as Omit<ClientRecord, 'id'>) }))
       .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'));
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, clientsPath);
+    // N?o derruba o carregamento do app se a cole??o clients ainda n?o estiver dispon?vel/publicada nas rules.
+    console.warn('Clients load failed (fallback to empty list):', error);
+    clients = [];
   }
 
   try {
@@ -458,11 +460,11 @@ export async function createCaseWithInstallments(
 
   batch.set(caseRef, {
     ownerId: uid,
-    clientId: cleanClientId,
+    ...(cleanClientId ? { clientId: cleanClientId } : {}),
     clientName: cleanName,
     clientCpf: sanitizeString(draft.clientCpf, 14),
-    clientMaritalStatus: cleanMaritalStatus,
-    clientCep: cleanClientCep,
+    ...(cleanMaritalStatus ? { clientMaritalStatus: cleanMaritalStatus } : {}),
+    ...(cleanClientCep ? { clientCep: cleanClientCep } : {}),
     clientAddress: sanitizeString(draft.clientAddress, SCHEMA_LIMITS.MAX_ADDRESS),
     clientPhone: phonePayload.clientPhone,
     clientPhones: phonePayload.clientPhones,
@@ -564,11 +566,11 @@ export async function updateCaseDetails(
   if (cleanClientCep && !isValidCep(cleanClientCep)) throw new Error('CEP inv?lido. Use 00000-000.');
 
   batch.update(caseRef, {
-    clientId: cleanClientId,
+    ...(cleanClientId ? { clientId: cleanClientId } : {}),
     clientName: cleanName,
     clientCpf: sanitizeString(draft.clientCpf, 14),
-    clientMaritalStatus: cleanMaritalStatus,
-    clientCep: cleanClientCep,
+    ...(cleanMaritalStatus ? { clientMaritalStatus: cleanMaritalStatus } : {}),
+    ...(cleanClientCep ? { clientCep: cleanClientCep } : {}),
     clientAddress: sanitizeString(draft.clientAddress, SCHEMA_LIMITS.MAX_ADDRESS),
     clientPhone: phonePayload.clientPhone,
     clientPhones: phonePayload.clientPhones,
