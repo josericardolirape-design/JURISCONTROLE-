@@ -177,6 +177,54 @@ service cloud.firestore {
     }
 
     // --- Entity Validation Blueprints ---
+    function isValidCep(val) {
+      return val is string && val.size() <= 9 && val.matches('^$|^[0-9]{5}-?[0-9]{3}$');
+    }
+
+    function isValidMaritalStatus(val) {
+      return val is string && val in ['', 'Solteiro(a)', 'Casado(a)', 'Uni?o est?vel', 'Divorciado(a)', 'Separado(a)', 'Vi?vo(a)'];
+    }
+
+    function isValidClientRecord(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'name',
+        'cpf',
+        'maritalStatus',
+        'cep',
+        'address',
+        'phone',
+        'phones',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId',
+        'name',
+        'cpf',
+        'maritalStatus',
+        'cep',
+        'address',
+        'phone',
+        'phones',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.ownerId) &&
+      data.ownerId == request.auth.uid &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+      isValidOptionalCpf(data.cpf) &&
+      isValidMaritalStatus(data.maritalStatus) &&
+      isValidCep(data.cep) &&
+      data.address is string && data.address.size() <= 260 &&
+      data.phone is string && data.phone.size() <= 30 &&
+      isValidClientPhonesList(data.phones) &&
+      data.notes is string && data.notes.size() <= 4000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     function isValidLegalCase(data) {
       return data.keys().hasAll([
         'ownerId',
@@ -200,8 +248,11 @@ service cloud.firestore {
         'updatedAt'
       ]) && data.keys().hasOnly([
         'ownerId',
+        'clientId',
         'clientName',
         'clientCpf',
+        'clientMaritalStatus',
+        'clientCep',
         'clientAddress',
         'clientPhone',
         'clientPhones',
@@ -231,6 +282,9 @@ service cloud.firestore {
       data.ownerId == request.auth.uid &&
       data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
       isValidOptionalCpf(data.clientCpf) &&
+      (!('clientMaritalStatus' in data) || isValidMaritalStatus(data.clientMaritalStatus)) &&
+      (!('clientCep' in data) || isValidCep(data.clientCep)) &&
+      (!('clientId' in data) || data.clientId == '' || isValidId(data.clientId)) &&
       data.clientAddress is string && data.clientAddress.size() <= 260 &&
       data.clientPhone is string && data.clientPhone.size() <= 30 &&
       (!('clientPhones' in data) || isValidClientPhonesList(data.clientPhones)) &&
@@ -604,8 +658,11 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientId',
             'clientName',
             'clientCpf',
+            'clientMaritalStatus',
+            'clientCep',
             'clientAddress',
             'clientPhone',
             'clientPhones',
@@ -734,6 +791,28 @@ service cloud.firestore {
         );
 
       allow delete: if isSignedIn() && isValidId(installmentId) && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /clients/{clientId} (Cadastro de clientes - owner only) ---
+    match /clients/{clientId} {
+      allow get: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(clientId) &&
+        isValidClientRecord(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(clientId) &&
+        isValidClientRecord(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
     }
 
     // --- Collection: /caseNotes/{noteId} (Dated follow-up notes tied to a case owned by user) ---

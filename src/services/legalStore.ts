@@ -31,6 +31,7 @@ import {
   type CauseType,
   type ClientDocChecklistItem,
   type ClientPhone,
+  type ClientRecord,
   type Colleague,
   type CustomInstallmentDraft,
   type DocumentConfidence,
@@ -43,6 +44,7 @@ import {
   type LegalTextCategory,
   type PaymentMethod,
   type PrintSettings,
+  type MaritalStatus,
   type UserPreference,
 } from '../types/legal';
 import { deleteAudioBlobs } from './audioStore';
@@ -70,6 +72,21 @@ function clampMoney(value: number): number {
 function sanitizeUrl(url: string): string {
   const trimmed = url.trim().slice(0, SCHEMA_LIMITS.MAX_PROCESS_URL);
   return SCHEMA_LIMITS.URL_PATTERN.test(trimmed) ? trimmed : '';
+}
+
+function sanitizeCep(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  if (digits.length !== 8) return value.trim().slice(0, SCHEMA_LIMITS.MAX_CEP);
+  return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+}
+
+function isValidCep(value: string): boolean {
+  return SCHEMA_LIMITS.OPTIONAL_CEP_PATTERN.test(value.trim());
+}
+
+function sanitizeMaritalStatus(value: string): MaritalStatus | '' {
+  const allowed = ['Solteiro(a)','Casado(a)','Uni?o est?vel','Divorciado(a)','Separado(a)','Vi?vo(a)'];
+  return allowed.includes(value) ? (value as MaritalStatus) : '';
 }
 
 function sanitizeSplits(isSplit: boolean, splits?: InstallmentSplit[]): {
@@ -147,6 +164,7 @@ export async function fetchAllLegalData(uid: string): Promise<{
   caseAudios: CaseAudio[];
   caseDocuments: CaseDocument[];
   legalTexts: LegalText[];
+  clients: ClientRecord[];
   preferences: UserPreference | null;
 }> {
   const casesPath = 'cases';
@@ -156,6 +174,7 @@ export async function fetchAllLegalData(uid: string): Promise<{
   const audiosPath = 'caseAudios';
   const docsPath = 'caseDocuments';
   const textsPath = 'legalTexts';
+  const clientsPath = 'clients';
   const userPath = `users/${uid}`;
 
   let cases: LegalCase[] = [];
@@ -165,6 +184,7 @@ export async function fetchAllLegalData(uid: string): Promise<{
   let caseAudios: CaseAudio[] = [];
   let caseDocuments: CaseDocument[] = [];
   let legalTexts: LegalText[] = [];
+  let clients: ClientRecord[] = [];
   let preferences: UserPreference | null = null;
 
   try {
@@ -241,6 +261,16 @@ export async function fetchAllLegalData(uid: string): Promise<{
   }
 
   try {
+    const clientsQ = query(collection(db, clientsPath), where('ownerId', '==', uid), limit(500));
+    const snap = await getDocs(clientsQ);
+    clients = snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<ClientRecord, 'id'>) }))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, clientsPath);
+  }
+
+  try {
     const prefSnap = await getDoc(doc(db, 'users', uid));
     if (prefSnap.exists()) {
       preferences = prefSnap.data() as UserPreference;
@@ -257,8 +287,79 @@ export async function fetchAllLegalData(uid: string): Promise<{
     caseAudios,
     caseDocuments,
     legalTexts,
+    clients,
     preferences,
   };
+}
+
+export interface ClientInput {
+  name: string;
+  cpf: string;
+  maritalStatus: MaritalStatus | '';
+  cep: string;
+  address: string;
+  phone: string;
+  phones?: ClientPhone[];
+  notes?: string;
+}
+
+function buildClientPayload(uid: string, input: ClientInput) {
+  const name = sanitizeString(input.name, SCHEMA_LIMITS.MAX_CLIENT_NAME);
+  const cpf = sanitizeString(input.cpf, 14);
+  if (name.length < SCHEMA_LIMITS.MIN_CLIENT_NAME) throw new Error('Nome do cliente ? obrigat?rio.');
+  if (cpf && !SCHEMA_LIMITS.OPTIONAL_CPF_PATTERN.test(cpf)) throw new Error('CPF inv?lido.');
+  const cep = sanitizeCep(input.cep || '');
+  if (cep && !isValidCep(cep)) throw new Error('CEP inv?lido. Use 00000-000.');
+  const maritalStatus = sanitizeMaritalStatus(input.maritalStatus || '');
+  const address = sanitizeString(input.address || '', SCHEMA_LIMITS.MAX_ADDRESS);
+  const { clientPhones, clientPhone } = sanitizePhones(input.phones, input.phone || '');
+  const notes = sanitizeString(input.notes || '', SCHEMA_LIMITS.MAX_NOTES);
+  return {
+    ownerId: uid,
+    name,
+    cpf,
+    maritalStatus,
+    cep,
+    address,
+    phone: clientPhone,
+    phones: clientPhones,
+    notes,
+  };
+}
+
+export async function createClient(uid: string, input: ClientInput): Promise<ClientRecord> {
+  const id = makeSafeId('cli');
+  const payload = buildClientPayload(uid, input);
+  try {
+    await setDoc(doc(db, 'clients', id), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { id, ...payload } as ClientRecord;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `clients/${id}`);
+  }
+}
+
+export async function updateClient(clientId: string, uid: string, input: ClientInput): Promise<void> {
+  const payload = buildClientPayload(uid, input);
+  try {
+    await updateDoc(doc(db, 'clients', clientId), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `clients/${clientId}`);
+  }
+}
+
+export async function deleteClient(clientId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'clients', clientId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `clients/${clientId}`);
+  }
 }
 
 export async function createColleague(
@@ -350,11 +451,18 @@ export async function createCaseWithInstallments(
   const caseRef = doc(db, 'cases', caseId);
 
   const phonePayload = sanitizeClientPhones(draft.clientPhones, draft.clientPhone);
+  const cleanClientId = sanitizeString(draft.clientId || '', 128);
+  const cleanClientCep = sanitizeCep(draft.clientCep || '');
+  const cleanMaritalStatus = sanitizeMaritalStatus(draft.clientMaritalStatus || '');
+  if (cleanClientCep && !isValidCep(cleanClientCep)) throw new Error('CEP inv?lido. Use 00000-000.');
 
   batch.set(caseRef, {
     ownerId: uid,
+    clientId: cleanClientId,
     clientName: cleanName,
     clientCpf: sanitizeString(draft.clientCpf, 14),
+    clientMaritalStatus: cleanMaritalStatus,
+    clientCep: cleanClientCep,
     clientAddress: sanitizeString(draft.clientAddress, SCHEMA_LIMITS.MAX_ADDRESS),
     clientPhone: phonePayload.clientPhone,
     clientPhones: phonePayload.clientPhones,
@@ -450,10 +558,17 @@ export async function updateCaseDetails(
   const caseRef = doc(db, 'cases', caseId);
 
   const phonePayload = sanitizeClientPhones(draft.clientPhones, draft.clientPhone);
+  const cleanClientId = sanitizeString(draft.clientId || '', 128);
+  const cleanClientCep = sanitizeCep(draft.clientCep || '');
+  const cleanMaritalStatus = sanitizeMaritalStatus(draft.clientMaritalStatus || '');
+  if (cleanClientCep && !isValidCep(cleanClientCep)) throw new Error('CEP inv?lido. Use 00000-000.');
 
   batch.update(caseRef, {
+    clientId: cleanClientId,
     clientName: cleanName,
     clientCpf: sanitizeString(draft.clientCpf, 14),
+    clientMaritalStatus: cleanMaritalStatus,
+    clientCep: cleanClientCep,
     clientAddress: sanitizeString(draft.clientAddress, SCHEMA_LIMITS.MAX_ADDRESS),
     clientPhone: phonePayload.clientPhone,
     clientPhones: phonePayload.clientPhones,

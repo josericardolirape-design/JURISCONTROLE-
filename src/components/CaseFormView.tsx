@@ -56,6 +56,7 @@ import {
   type InstallmentSplit,
   type LegalCase,
   type ScheduleInterval,
+  MARITAL_STATUSES,
 } from '../types/legal';
 import { SplitEditor } from './SplitEditor';
 import { WhatsAppIcon } from './WhatsAppIcon';
@@ -63,6 +64,8 @@ import { WhatsAppIcon } from './WhatsAppIcon';
 interface CaseFormViewProps {
   defaultCourt: string;
   colleagues: Colleague[];
+  clients?: import('../types/legal').ClientRecord[];
+  prefillClient?: import('../types/legal').ClientRecord | null;
   editingCase: LegalCase | null;
   editingInstallments: Installment[];
   saving: boolean;
@@ -80,6 +83,7 @@ function makeInitialDraft(
   defaultCourt: string,
   editingCase: LegalCase | null,
   editingInstallments: Installment[],
+  prefillClient?: import('../types/legal').ClientRecord | null,
 ): CaseFormDraft {
   const today = getTodayIso();
   if (editingCase) {
@@ -88,8 +92,11 @@ function makeInitialDraft(
       .sort((a, b) => a.number - b.number)[0];
     const existingPhones = getCasePhones(editingCase);
     return {
+      clientId: (editingCase as any).clientId || '',
       clientName: editingCase.clientName,
       clientCpf: editingCase.clientCpf,
+      clientMaritalStatus: ((editingCase as any).clientMaritalStatus || '') as any,
+      clientCep: (editingCase as any).clientCep || '',
       clientAddress: editingCase.clientAddress,
       clientPhone: editingCase.clientPhone,
       clientPhones:
@@ -123,12 +130,16 @@ function makeInitialDraft(
   }
 
   const court = defaultCourt || 'TJSP';
+  const pc = prefillClient;
   return {
-    clientName: '',
-    clientCpf: '',
-    clientAddress: '',
-    clientPhone: '',
-    clientPhones: [{ label: 'Celular', number: '', isWhatsapp: true }],
+    clientId: pc?.id || '',
+    clientName: pc?.name || '',
+    clientCpf: pc?.cpf || '',
+    clientMaritalStatus: (pc?.maritalStatus || '') as any,
+    clientCep: pc?.cep || '',
+    clientAddress: pc?.address || '',
+    clientPhone: pc?.phone || '',
+    clientPhones: (pc?.phones && pc.phones.length > 0) ? pc.phones : (pc?.phone ? [{ label: 'Principal', number: pc.phone, isWhatsapp: true }] : [{ label: 'Celular', number: '', isWhatsapp: true }]),
     causeType: 'Cível',
     actionType: getDefaultActionForCause('Cível'),
     processNumber: '',
@@ -161,6 +172,8 @@ function itemKey(item: Pick<CustomInstallmentDraft, 'kind' | 'number'>): string 
 export function CaseFormView({
   defaultCourt,
   colleagues,
+  clients = [],
+  prefillClient = null,
   editingCase,
   editingInstallments,
   saving,
@@ -169,7 +182,7 @@ export function CaseFormView({
   onSubmit,
 }: CaseFormViewProps) {
   const [draft, setDraft] = useState<CaseFormDraft>(() =>
-    makeInitialDraft(defaultCourt, editingCase, editingInstallments),
+    makeInitialDraft(defaultCourt, editingCase, editingInstallments, prefillClient),
   );
   const [regenerateSchedule, setRegenerateSchedule] = useState(!editingCase);
   const [error, setError] = useState<string | null>(null);
@@ -198,7 +211,7 @@ export function CaseFormView({
   });
 
   useEffect(() => {
-    setDraft(makeInitialDraft(defaultCourt, editingCase, editingInstallments));
+    setDraft(makeInitialDraft(defaultCourt, editingCase, editingInstallments, prefillClient));
     setRegenerateSchedule(!editingCase);
     setError(null);
     setCustomDates({});
@@ -536,6 +549,41 @@ export function CaseFormView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Buscar cliente cadastrado (digite iniciais/nome)
+                </label>
+                <input
+                  type="text"
+                  list="clientes-cadastrados-list"
+                  value={draft.clientName}
+                  onChange={(e) => {
+                    const name = e.target.value;
+                    const match = clients.find(c => (c.name || '').toLowerCase() === name.toLowerCase());
+                    if (match) {
+                      updateField('clientId', match.id);
+                      updateField('clientName', match.name || '');
+                      updateField('clientCpf', match.cpf || '');
+                      updateField('clientMaritalStatus', (match.maritalStatus || '') as any);
+                      updateField('clientCep', match.cep || '');
+                      updateField('clientAddress', match.address || '');
+                      updateField('clientPhone', match.phone || '');
+                      const phones = (match.phones && match.phones.length > 0) ? match.phones : (match.phone ? [{ label: 'Principal', number: match.phone, isWhatsapp: true }] : []);
+                      if (phones.length > 0) updateField('clientPhones', phones as any);
+                    } else {
+                      updateField('clientId', '');
+                      updateField('clientName', name);
+                    }
+                  }}
+                  placeholder="Digite o nome para buscar cliente cadastrado..."
+                  className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+                />
+                <datalist id="clientes-cadastrados-list">
+                  {clients.map(c => <option key={c.id} value={c.name} />)}
+                </datalist>
+                <p className="mt-1 text-[11px] text-slate-500">Selecione um cliente cadastrado para preencher os dados automaticamente. Voc? tamb?m pode digitar um nome novo.</p>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
                   Nome completo *
                 </label>
                 <input
@@ -543,7 +591,7 @@ export function CaseFormView({
                   required
                   maxLength={SCHEMA_LIMITS.MAX_CLIENT_NAME}
                   value={draft.clientName}
-                  onChange={(e) => updateField('clientName', e.target.value)}
+                  onChange={(e) => { updateField('clientId', ''); updateField('clientName', e.target.value); }}
                   placeholder="Ex.: Maria Aparecida da Silva"
                   className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
                 />
@@ -645,21 +693,45 @@ export function CaseFormView({
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">Estado civil</label>
+                <select
+                  value={(draft as any).clientMaritalStatus || ''}
+                  onChange={(e) => updateField('clientMaritalStatus' as any, e.target.value as any)}
+                  className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+                >
+                  <option value="">Selecione</option>
+                  {MARITAL_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">CEP (v?lido)</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={(draft as any).clientCep || ''}
+                  onChange={(e) => {
+                    const d = e.target.value.replace(/\D/g, '').slice(0,8);
+                    const cep = d.length <= 5 ? d : `${d.slice(0,5)}-${d.slice(5)}`;
+                    updateField('clientCep' as any, cep as any);
+                  }}
+                  placeholder="00000-000"
+                  className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+                />
+              </div>
+
               <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Endereço completo
-                </label>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">Endere?o completo</label>
                 <input
                   type="text"
                   maxLength={SCHEMA_LIMITS.MAX_ADDRESS}
                   value={draft.clientAddress}
                   onChange={(e) => updateField('clientAddress', e.target.value)}
-                  placeholder="Rua, número, complemento, bairro, cidade - UF, CEP"
+                  placeholder="Rua, n?mero, complemento, bairro, cidade - UF"
                   className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
                 />
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Se faltar CPF, telefone, endereço, CNJ ou honorários, você pode salvar agora e completar depois — o processo ficará marcado com um alerta discreto em vermelho.
-                </p>
+                <p className="mt-1 text-[11px] text-slate-500">Se faltar CPF, telefone, endere?o, CEP, CNJ ou honor?rios, voc? pode salvar agora e completar depois.</p>
               </div>
             </div>
           </section>

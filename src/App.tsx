@@ -15,6 +15,7 @@ import { CaseDetailModal } from './components/CaseDetailModal';
 import { CaseFormView } from './components/CaseFormView';
 import { CasesView } from './components/CasesView';
 import { ClientsView } from './components/ClientsView';
+import { ClientRegisterView } from './components/ClientRegisterView';
 import { ColleaguesModal } from './components/ColleaguesManager';
 import { DocumentScannerModal } from './components/DocumentScannerModal';
 import { DueDateAlertModal } from './components/DueDateAlertModal';
@@ -63,6 +64,9 @@ import {
   deleteCaseDocumentMeta,
   deleteCaseNote,
   deleteCaseWithInstallments,
+  createClient,
+  updateClient,
+  deleteClient,
   deleteColleague,
   deleteLegalText,
   fetchAllLegalData,
@@ -109,7 +113,8 @@ import type {
 
 const VIEW_TITLES: Record<AppView, string> = {
   processos: 'Processos',
-  clientes: 'Cadastro de Clientes',
+  clientes: 'Clientes Cadastrados',
+  cadastrar_cliente: 'Cadastrar Cliente',
   biblioteca: 'Biblioteca Dados Clientes',
   acervo: 'Acervo Jurídico',
   financeiro: 'Financeiro',
@@ -234,6 +239,7 @@ export default function App() {
       setCaseAudios(result.caseAudios);
       setCaseDocuments(result.caseDocuments);
       setLegalTexts(result.legalTexts);
+      setClients(result.clients || []);
       setPreferences(result.preferences);
       setDataLoadedOnce(true);
     } catch (err) {
@@ -579,6 +585,29 @@ export default function App() {
       setDataError('Não foi possível atualizar a ação específica deste processo.');
       throw err;
     }
+  }
+
+  async function handleCreateClient(input: any) {
+    if (!user) return;
+    const created = await createClient(user.uid, input);
+    setClients((prev) => [...prev, created].sort((a,b)=> (a.name||'').localeCompare(b.name||'', 'pt-BR')));
+    setMessage('Cliente cadastrado com sucesso.');
+    window.setTimeout(() => setMessage(null), 2800);
+  }
+
+  async function handleUpdateClient(clientId: string, input: any) {
+    if (!user) return;
+    await updateClient(clientId, user.uid, input);
+    setClients((prev) => prev.map((c) => c.id === clientId ? { ...c, ...input } : c).sort((a,b)=> (a.name||'').localeCompare(b.name||'', 'pt-BR')));
+    setMessage('Cliente atualizado com sucesso.');
+    window.setTimeout(() => setMessage(null), 2800);
+  }
+
+  async function handleDeleteClient(clientId: string) {
+    await deleteClient(clientId);
+    setClients((prev) => prev.filter((c) => c.id !== clientId));
+    setMessage('Cliente removido.');
+    window.setTimeout(() => setMessage(null), 2800);
   }
 
   async function handleSaveLinkedTemplates(caseId: string, templateIds: string[]) {
@@ -1565,7 +1594,8 @@ export default function App() {
     badge?: number;
   }> = [
     { id: 'processos', label: 'Processos', mobileLabel: 'Processos', icon: FolderOpen },
-    { id: 'clientes', label: 'Cadastro de clientes', mobileLabel: 'Clientes', icon: UserCheck },
+    { id: 'clientes', label: 'Clientes Cadastrados', mobileLabel: 'Cadastrados', icon: UserCheck },
+    { id: 'cadastrar_cliente', label: 'Cadastrar Clientes', mobileLabel: 'Cadastrar', icon: UserCheck },
     {
       id: 'biblioteca',
       label: 'Biblioteca Dados Clientes',
@@ -1726,7 +1756,9 @@ export default function App() {
                   : view === 'financeiro'
                     ? 'Financeiro'
                     : view === 'clientes'
-                      ? 'Cadastro de Clientes'
+                      ? 'Clientes Cadastrados'
+                    : view === 'cadastrar_cliente'
+                      ? 'Cadastrar Cliente'
                       : view === 'config'
                         ? 'Teste de Impressão'
                         : 'Processos'
@@ -1788,14 +1820,26 @@ export default function App() {
                   installments={installments}
                   preferences={preferences}
                   legalTexts={legalTexts}
+                  clients={clients}
                   onEditCase={openEditCaseForm}
                   onSelectCase={(c) => openCaseDetail(c, 'processo', null)}
-                  onNewClient={openNewCaseForm}
+                  onNewClient={() => setView('cadastrar_cliente')}
+                  onNewCaseForClient={(client) => { setPrefillClient(client); setEditingCase(null); setView('novo'); }}
                   onOpenScanner={(caseId) => openScanner(caseId)}
                   onSaveDocChecklist={handleSaveDocChecklist}
                   onSaveLinkedTemplates={handleSaveLinkedTemplates}
                   onOpenAcervo={() => setView('acervo')}
                   onNotify={showToast}
+                />
+              )}
+
+              {view === 'cadastrar_cliente' && (
+                <ClientRegisterView
+                  clients={clients}
+                  cases={cases}
+                  onCreate={handleCreateClient}
+                  onUpdate={handleUpdateClient}
+                  onDelete={handleDeleteClient}
                 />
               )}
 
@@ -1850,15 +1894,18 @@ export default function App() {
                 <CaseFormView
                   defaultCourt={defaultCourt}
                   colleagues={colleagues}
+                  clients={clients}
+                  prefillClient={prefillClient}
                   editingCase={editingCase}
                   editingInstallments={editingInstallments}
                   saving={saving}
                   onCancel={() => {
                     setEditingCase(null);
+                    setPrefillClient(null);
                     setView('processos');
                   }}
                   onOpenColleaguesModal={() => setColleaguesModalOpen(true)}
-                  onSubmit={handleSaveCase}
+                  onSubmit={async (...args) => { await handleSaveCase(...args); setPrefillClient(null); }}
                 />
               )}
 

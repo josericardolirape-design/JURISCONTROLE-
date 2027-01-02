@@ -59,10 +59,23 @@ export const SCHEDULE_INTERVALS: Array<{ id: ScheduleInterval; label: string }> 
 ];
 
 // Validation constants synced verbatim with firebase-blueprint.json
+export const MARITAL_STATUSES = [
+  'Solteiro(a)',
+  'Casado(a)',
+  'Uni?o est?vel',
+  'Divorciado(a)',
+  'Separado(a)',
+  'Vi?vo(a)',
+] as const;
+
+export type MaritalStatus = (typeof MARITAL_STATUSES)[number];
+
 export const SCHEMA_LIMITS = {
   ID_PATTERN: /^[a-zA-Z0-9_\-]+$/,
   CPF_PATTERN: /^[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}$/,
   OPTIONAL_CPF_PATTERN: /^$|^[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}$/,
+  CEP_PATTERN: /^[0-9]{5}-?[0-9]{3}$/,
+  OPTIONAL_CEP_PATTERN: /^$|^[0-9]{5}-?[0-9]{3}$/,
   DATE_PATTERN: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   OPTIONAL_DATE_PATTERN: /^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   URL_PATTERN: /^$|^https?:\/\/.+$/,
@@ -71,6 +84,7 @@ export const SCHEMA_LIMITS = {
   MAX_ADDRESS: 260,
   MIN_ADDRESS: 0,
   MAX_PHONE: 30,
+  MAX_CEP: 9,
   MAX_PROCESS_NUMBER: 30,
   MAX_COURT_CODE: 20,
   MAX_PROCESS_URL: 500,
@@ -143,11 +157,29 @@ export interface ClientDocChecklistItem {
   received: boolean;
 }
 
+export interface ClientRecord {
+  id: string;
+  ownerId: string;
+  name: string;
+  cpf: string;
+  maritalStatus: MaritalStatus | '';
+  cep: string;
+  address: string;
+  phone: string;
+  phones?: ClientPhone[];
+  notes?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface LegalCase {
   id: string;
   ownerId: string;
+  clientId?: string;
   clientName: string;
   clientCpf: string;
+  clientMaritalStatus?: MaritalStatus | '';
+  clientCep?: string;
   clientAddress: string;
   clientPhone: string;
   clientPhones?: ClientPhone[];
@@ -317,6 +349,7 @@ export type AlertLevel = 'vencida' | 'hoje' | 'proxima' | 'a_vencer' | 'paga';
 export type AppView =
   | 'processos'
   | 'clientes'
+  | 'cadastrar_cliente'
   | 'biblioteca'
   | 'acervo'
   | 'financeiro'
@@ -337,8 +370,11 @@ export interface CustomInstallmentDraft {
 }
 
 export interface CaseFormDraft {
+  clientId: string;
   clientName: string;
   clientCpf: string;
+  clientMaritalStatus: MaritalStatus | '';
+  clientCep: string;
   clientAddress: string;
   clientPhone: string;
   clientPhones: ClientPhone[];
