@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import {
-  auth,
+  AUTHORIZED_EMAIL,
   authorizeGoogleDrive,
   formatAuthErrorMessage,
   getAuthErrorCode,
@@ -193,7 +193,7 @@ export function LegalTextsView({
   async function handleConnectDrive() {
     setConnectingDrive(true);
     try {
-      await authorizeGoogleDrive(auth.currentUser?.email ?? undefined);
+      await authorizeGoogleDrive(AUTHORIZED_EMAIL);
       setDriveConnected(Boolean(getDriveAccessToken()));
       onNotify('Google Drive conectado para salvar os PDFs do acervo.');
     } catch (err) {

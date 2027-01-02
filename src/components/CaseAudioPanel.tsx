@@ -11,7 +11,7 @@ import {
   Square,
   Trash2,
 } from 'lucide-react';
-import { authorizeGoogleDrive, getDriveAccessToken } from '../lib/firebase';
+import { AUTHORIZED_EMAIL, authorizeGoogleDrive, getDriveAccessToken } from '../lib/firebase';
 import { formatDateBr, formatDuration, getTodayIso, safeExternalUrl } from '../lib/legalUtils';
 import {
   deleteAudioBlob,
@@ -142,33 +142,6 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
   const [error, setError] = useState<string | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [playingUrl, setPlayingUrl] = useState<string | null>(null);
-  const playingUrlRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    playingUrlRef.current = playingUrl;
-  }, [playingUrl]);
-
-  useEffect(() => {
-    return () => {
-      if (playingUrlRef.current) {
-        URL.revokeObjectURL(playingUrlRef.current);
-        playingUrlRef.current = null;
-      }
-      if (timerRef.current) {
-        window.clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        try { mediaRecorderRef.current.stop(); } catch { /* ignore */ }
-      }
-      if (mediaStreamRef.current) {
-        for (const track of mediaStreamRef.current.getTracks()) {
-          try { track.stop(); } catch { /* ignore */ }
-        }
-        mediaStreamRef.current = null;
-      }
-    };
-  }, []);
   const [missingLocalId, setMissingLocalId] = useState<string | null>(null);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -233,6 +206,11 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
     };
   }, [audios]);
 
+  const playingUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    playingUrlRef.current = playingUrl;
+  }, [playingUrl]);
+
   // Limpa gravação e URLs de áudio ao fechar o modal
   useEffect(() => {
     return () => {
@@ -242,9 +220,11 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
         mediaRecorderRef.current.stop();
       }
       streamRef.current?.getTracks().forEach((t) => t.stop());
-      if (playingUrl) URL.revokeObjectURL(playingUrl);
+      if (playingUrlRef.current) {
+        URL.revokeObjectURL(playingUrlRef.current);
+        playingUrlRef.current = null;
+      }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function stopTracksAndTimer() {
@@ -384,7 +364,7 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
 
     if (!getDriveAccessToken()) {
       if (!allowDrivePrompt) return null;
-      await authorizeGoogleDrive();
+      await authorizeGoogleDrive(AUTHORIZED_EMAIL);
     }
 
     setLoadingDriveId(audio.id);
@@ -434,7 +414,7 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
     setAutoUploadDrive(next);
     setAutoDriveAudioPref(next);
     if (next && !getDriveAccessToken()) {
-      void authorizeGoogleDrive().catch(() => {
+      void authorizeGoogleDrive(AUTHORIZED_EMAIL).catch(() => {
         setError('Autorize o Google Drive para enviar novas gravações automaticamente.');
       });
     }
@@ -445,7 +425,7 @@ export const CaseAudioPanel = forwardRef<CaseAudioPanelHandle, CaseAudioPanelPro
     try {
       if (!getDriveAccessToken()) {
         if (!allowPrompt) return;
-        await authorizeGoogleDrive();
+        await authorizeGoogleDrive(AUTHORIZED_EMAIL);
       }
       const ext = extensionFromMime(audio.mimeType);
       const safeClient = clientName.replace(/[^a-zA-Z0-9_\- ]/g, '').trim().slice(0, 40) || 'cliente';

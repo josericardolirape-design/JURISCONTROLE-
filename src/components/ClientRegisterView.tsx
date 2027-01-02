@@ -97,7 +97,7 @@ export function ClientRegisterView({ clients, cases, onCreate, onUpdate, onDelet
       return;
     }
     if (form.cep && !isValidCep(form.cep)) {
-      setError('CEP inv?lido. Use o formato 00000-000.');
+      setError('CEP inválido. Use o formato 00000-000.');
       return;
     }
     setSaving(true);
@@ -123,14 +123,14 @@ export function ClientRegisterView({ clients, cases, onCreate, onUpdate, onDelet
     <div className="space-y-6">
       <div>
         <h2 className="font-display text-2xl font-bold text-slate-900">Cadastrar Clientes</h2>
-        <p className="text-sm text-slate-500 mt-1">Cadastre os dados do cliente uma vez e reutilize em v?rios processos, recibos e documentos.</p>
+        <p className="text-sm text-slate-500 mt-1">Cadastre os dados do cliente uma vez e reutilize em vários processos, recibos e documentos.</p>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <form onSubmit={submit} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-slate-900 flex items-center gap-2"><User className="h-4 w-4 text-blue-600" />{editingId ? 'Editar cliente' : 'Novo cliente'}</h3>
-            {editingId && <button type="button" onClick={reset} className="text-xs text-slate-500 hover:text-slate-700 inline-flex items-center gap-1"><X className="h-3.5 w-3.5" />Cancelar edi??o</button>}
+            {editingId && <button type="button" onClick={reset} className="text-xs text-slate-500 hover:text-slate-700 inline-flex items-center gap-1"><X className="h-3.5 w-3.5" />Cancelar edição</button>}
           </div>
 
           {error && <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">{error}</div>}
@@ -154,7 +154,7 @@ export function ClientRegisterView({ clients, cases, onCreate, onUpdate, onDelet
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">CEP (v?lido)</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1">CEP (válido)</label>
               <input className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" value={form.cep} onChange={e=>setForm({...form,cep:formatCep(e.target.value)})} placeholder="00000-000" />
             </div>
             <div>
@@ -163,16 +163,16 @@ export function ClientRegisterView({ clients, cases, onCreate, onUpdate, onDelet
             </div>
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Endere?o</label>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Endereço</label>
             <input className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" value={form.address} onChange={e=>setForm({...form,address:e.target.value})} maxLength={SCHEMA_LIMITS.MAX_ADDRESS} />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Observa??es</label>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Observações</label>
             <textarea className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm min-h-[80px]" value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} maxLength={SCHEMA_LIMITS.MAX_NOTES} />
           </div>
 
           <button disabled={saving} type="submit" className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
-            <Save className="h-4 w-4" />{saving ? 'Salvando...' : editingId ? 'Salvar altera??es' : 'Cadastrar cliente'}
+            <Save className="h-4 w-4" />{saving ? 'Salvando...' : editingId ? 'Salvar alterações' : 'Cadastrar cliente'}
           </button>
         </form>
 
@@ -194,8 +194,8 @@ export function ClientRegisterView({ clients, cases, onCreate, onUpdate, onDelet
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="font-semibold text-slate-900">{c.name}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">CPF: {c.cpf || '?'} ? CEP: {c.cep || '?'} ? Estado civil: {c.maritalStatus || '?'}</p>
-                      <p className="text-xs text-slate-500">{c.phone || 'Sem telefone'} {c.address ? `? ${c.address}` : ''}</p>
+                      <p className="text-xs text-slate-500 mt-0.5">CPF: {c.cpf || '—'} · CEP: {c.cep || '—'} · Estado civil: {c.maritalStatus || '—'}</p>
+                      <p className="text-xs text-slate-500">{c.phone || 'Sem telefone'} {c.address ? `· ${c.address}` : ''}</p>
                     </div>
                     <div className="flex items-center gap-1">
                       <button type="button" onClick={()=>startEdit(c)} className="p-2 rounded-lg hover:bg-slate-100 text-slate-600" title="Editar"><Pencil className="h-4 w-4" /></button>
@@ -209,7 +209,7 @@ export function ClientRegisterView({ clients, cases, onCreate, onUpdate, onDelet
                     ) : (
                       <ul className="mt-1 space-y-1">
                         {linked.slice(0,5).map(proc => (
-                          <li key={proc.id} className="text-xs text-slate-600">? {proc.processNumber || 'Sem n?mero'} ? {proc.causeType} ({proc.status})</li>
+                          <li key={proc.id} className="text-xs text-slate-600">• {proc.processNumber || 'Sem número'} · {proc.causeType} ({proc.status})</li>
                         ))}
                         {linked.length > 5 && <li className="text-xs text-slate-400">+ {linked.length - 5} processo(s)</li>}
                       </ul>

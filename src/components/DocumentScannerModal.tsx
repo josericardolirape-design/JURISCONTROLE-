@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AUTHORIZED_EMAIL,
   authorizeGoogleDrive,
   getDriveAccessToken,
   getDriveAccountEmail,
@@ -38,7 +39,6 @@ import {
 import type { LegalCase } from '../types/legal';
 
 const FOLDER_PREF_KEY = 'juriscontrole_drive_folder_id';
-const TARGET_DRIVE_EMAIL = 'conceicaoneryadv@gmail.com';
 
 interface DocumentScannerModalProps {
   cases: LegalCase[];
@@ -127,7 +127,7 @@ export function DocumentScannerModal({
     setConnectingDrive(true);
     setError(null);
     try {
-      const res = await authorizeGoogleDrive(TARGET_DRIVE_EMAIL);
+      const res = await authorizeGoogleDrive(AUTHORIZED_EMAIL);
       setDriveConnected(true);
       setDriveEmail(res.email);
       onNotify(`Google Drive conectado${res.email ? `: ${res.email}` : ''}.`);
@@ -160,9 +160,15 @@ export function DocumentScannerModal({
     setProcessing(true);
 
     try {
+      const MAX_SCAN_PDF_BYTES = 25 * 1024 * 1024;
+      const MAX_SCAN_IMAGE_BYTES = 20 * 1024 * 1024;
       const files = Array.from(fileList);
       const pdfFile = files.find((f) => f.type === 'application/pdf');
       if (pdfFile) {
+        if (pdfFile.size > MAX_SCAN_PDF_BYTES) {
+          setError('O PDF excede o limite de 25 MB. Comprima o arquivo antes de anexar.');
+          return;
+        }
         setPages([]);
         setAttachedPdf({ blob: pdfFile, name: pdfFile.name });
         return;
@@ -170,8 +176,13 @@ export function DocumentScannerModal({
 
       setAttachedPdf(null);
       const added: ScannedPage[] = [];
+      let skippedLarge = 0;
       for (const file of files) {
         if (!file.type.startsWith('image/')) continue;
+        if (file.size > MAX_SCAN_IMAGE_BYTES) {
+          skippedLarge += 1;
+          continue;
+        }
         const rawDataUrl = await readFileAsDataUrl(file);
         const processed = await renderProcessedScan(rawDataUrl, 0, 'documento');
         added.push({
@@ -185,9 +196,16 @@ export function DocumentScannerModal({
         });
       }
       if (added.length === 0) {
-        setError('Selecione uma foto da câmera, imagem ou arquivo PDF.');
+        setError(
+          skippedLarge > 0
+            ? 'A(s) imagem(ns) selecionada(s) excede(m) o limite de 20 MB cada.'
+            : 'Selecione uma foto da câmera, imagem ou arquivo PDF.',
+        );
       } else {
         setPages((prev) => [...prev, ...added]);
+        if (skippedLarge > 0) {
+          setError(`${skippedLarge} imagem(ns) ignorada(s) por exceder 20 MB.`);
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao processar documento.');
@@ -351,8 +369,8 @@ export function DocumentScannerModal({
                 </p>
                 <p className="text-[11px] text-slate-500 truncate mt-0.5">
                   {driveConnected
-                    ? `Conectado como ${driveEmail || TARGET_DRIVE_EMAIL}`
-                    : `Recomendado: ${TARGET_DRIVE_EMAIL}`}
+                    ? `Conectado como ${driveEmail || AUTHORIZED_EMAIL}`
+                    : `Conta exclusiva: ${AUTHORIZED_EMAIL}`}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -381,7 +399,7 @@ export function DocumentScannerModal({
             {showFolderConfig && (
               <div className="pt-2 border-t border-slate-200 space-y-1.5">
                 <label className="block text-[11px] font-medium text-slate-600">
-                  Link ou ID de pasta compartilhada de {TARGET_DRIVE_EMAIL} (opcional)
+                  Link ou ID de pasta de {AUTHORIZED_EMAIL} (opcional)
                 </label>
                 <input
                   type="text"
@@ -391,7 +409,7 @@ export function DocumentScannerModal({
                   className="w-full min-h-[38px] px-3 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
                 />
                 <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Compartilhe uma pasta do Drive de {TARGET_DRIVE_EMAIL} com permissão de editor caso utilize outra conta para login.
+                  Todos os arquivos enviados são salvos exclusivamente no Google Drive de {AUTHORIZED_EMAIL}.
                 </p>
               </div>
             )}

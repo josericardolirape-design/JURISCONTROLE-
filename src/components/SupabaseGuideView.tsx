@@ -39,7 +39,7 @@ export function SupabaseGuideView() {
             Configuração de Supabase, Git e Vercel
           </h2>
           <p className="text-sm text-slate-600 leading-relaxed max-w-3xl mt-1">
-            Siga a divisão de contas abaixo para publicar seu aplicativo em HTTPS (PC e celular) usando suas duas contas Google.
+            Siga os passos abaixo para publicar seu aplicativo em HTTPS (PC e celular) usando a conta do escritório para banco e Google Drive.
           </p>
         </div>
 
@@ -53,14 +53,14 @@ export function SupabaseGuideView() {
           </div>
           <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/50 space-y-1">
             <p className="font-semibold text-slate-900">2. Git / GitHub</p>
-            <p className="font-mono text-blue-700 break-all">jose.ricardolirape@gmail.com</p>
+            <p className="text-slate-700 font-medium">Conta GitHub do projeto</p>
             <p className="text-slate-600 leading-relaxed">
               Crie o repositório privado ou público no GitHub e envie os arquivos do projeto usando os comandos da aba 5.
             </p>
           </div>
           <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/50 space-y-1">
             <p className="font-semibold text-slate-900">3. Vercel (Deploy)</p>
-            <p className="font-mono text-blue-700 break-all">jose.ricardolirape@gmail.com</p>
+            <p className="text-slate-700 font-medium">Conta Vercel do projeto</p>
             <p className="text-slate-600 leading-relaxed">
               Importe o repositório do GitHub, cadastre as variáveis do Supabase em Environment Variables e clique em Deploy.
             </p>

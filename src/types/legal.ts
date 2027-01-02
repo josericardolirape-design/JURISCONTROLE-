@@ -62,10 +62,10 @@ export const SCHEDULE_INTERVALS: Array<{ id: ScheduleInterval; label: string }> 
 export const MARITAL_STATUSES = [
   'Solteiro(a)',
   'Casado(a)',
-  'Uni?o est?vel',
+  'União estável',
   'Divorciado(a)',
   'Separado(a)',
-  'Vi?vo(a)',
+  'Viúvo(a)',
 ] as const;
 
 export type MaritalStatus = (typeof MARITAL_STATUSES)[number];

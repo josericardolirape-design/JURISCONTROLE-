@@ -6,6 +6,7 @@ import {
   onAuthStateChanged,
   signInWithPopup,
   signInWithRedirect,
+  signOut,
   type User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
@@ -16,10 +17,20 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
+export const AUTHORIZED_EMAIL = 'conceicaoneryadv@gmail.com';
+
+export function isAuthorizedEmail(email: string | null | undefined): boolean {
+  return (email || '').trim().toLowerCase() === AUTHORIZED_EMAIL;
+}
+
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
 
-// Login Google b?sico (sem escopo do Drive). O escopo do Drive ? solicitado apenas quando necess?rio.
+// Login Google básico (sem escopo do Drive). O escopo do Drive é solicitado apenas quando necessário.
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({
+  login_hint: AUTHORIZED_EMAIL,
+  prompt: 'select_account',
+});
 
 const REDIRECT_PENDING_KEY = 'juriscontrole_google_redirect_pending';
 const REDIRECT_MAX_AGE_MS = 5 * 60 * 1000;
@@ -31,7 +42,7 @@ let initialAuthError: string | null = null;
 let redirectDroppedInSession = false;
 
 onAuthStateChanged(auth, (user: User | null) => {
-  if (!user) {
+  if (!user || !isAuthorizedEmail(user.email)) {
     cachedDriveAccessToken = null;
     cachedDriveEmail = null;
   } else {
@@ -129,6 +140,12 @@ export const redirectAuthReadyPromise: Promise<void> = (async () => {
     const result = await getRedirectResult(auth);
     if (result) {
       clearRedirectPendingFlag();
+      if (!isAuthorizedEmail(result.user.email)) {
+        clearDriveAccessToken();
+        await signOut(auth).catch(() => {});
+        initialAuthError = `Acesso restrito exclusivamente à conta ${AUTHORIZED_EMAIL}. A conta selecionada (${result.user.email || 'desconhecida'}) não tem permissão.`;
+        return;
+      }
       initialAuthError = null;
       const credential = GoogleAuthProvider.credentialFromResult(result);
       if (credential?.accessToken) {
@@ -167,6 +184,13 @@ export async function signInWithGoogle(options?: { allowRedirect?: boolean }): P
   try {
     const result = await signInWithPopup(auth, googleProvider);
     clearRedirectPendingFlag();
+    if (!isAuthorizedEmail(result.user.email)) {
+      clearDriveAccessToken();
+      await signOut(auth).catch(() => {});
+      throw new Error(
+        `Acesso restrito exclusivamente à conta ${AUTHORIZED_EMAIL}. A conta selecionada (${result.user.email || 'desconhecida'}) não tem permissão.`,
+      );
+    }
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (credential?.accessToken) {
       cachedDriveAccessToken = credential.accessToken;
@@ -203,18 +227,27 @@ export async function authorizeGoogleDrive(loginHint?: string): Promise<{
   for (const scope of DRIVE_SCOPES) {
     provider.addScope(scope);
   }
-  const effectiveHint = loginHint || auth.currentUser?.email || undefined;
-  if (effectiveHint) {
-    provider.setCustomParameters({ login_hint: effectiveHint });
-  }
+  const effectiveHint =
+    loginHint && isAuthorizedEmail(loginHint) ? loginHint : AUTHORIZED_EMAIL;
+  provider.setCustomParameters({
+    login_hint: effectiveHint,
+    prompt: 'select_account',
+  });
 
   const result = await signInWithPopup(auth, provider);
+  if (!isAuthorizedEmail(result.user.email)) {
+    clearDriveAccessToken();
+    await signOut(auth).catch(() => {});
+    throw new Error(
+      `O Google Drive deste aplicativo é exclusivo da conta ${AUTHORIZED_EMAIL}. Selecione essa conta ao conectar.`,
+    );
+  }
   const credential = GoogleAuthProvider.credentialFromResult(result);
   if (!credential?.accessToken) {
     throw new Error('Não foi possível obter autorização temporária para o Google Drive.');
   }
   cachedDriveAccessToken = credential.accessToken;
-  cachedDriveEmail = result.user.email ?? loginHint ?? null;
+  cachedDriveEmail = result.user.email ?? AUTHORIZED_EMAIL;
   return {
     accessToken: cachedDriveAccessToken,
     email: cachedDriveEmail,
@@ -293,4 +326,4 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Conex?o Firestore ? validada pelos fluxos reais do app (evita leitura desnecess?ria em /test/connection).
+// Conexão Firestore é validada pelos fluxos reais do app (evita leitura desnecessária em /test/connection).

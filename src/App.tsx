@@ -29,12 +29,15 @@ import { ReceiptModal } from './components/ReceiptModal';
 import { SettingsView } from './components/SettingsView';
 import {
   auth,
+  AUTHORIZED_EMAIL,
   authorizeGoogleDrive,
+  clearDriveAccessToken,
   clearInitialAuthError,
   formatAuthErrorMessage,
   getAuthErrorCode,
   getDriveAccessToken,
   getInitialAuthError,
+  isAuthorizedEmail,
   redirectAuthReadyPromise,
 } from './lib/firebase';
 import {
@@ -99,6 +102,7 @@ import type {
   CaseFormDraft,
   CaseNote,
   ClientDocChecklistItem,
+  ClientRecord,
   Colleague,
   CustomInstallmentDraft,
   DocumentMatchMethod,
@@ -132,6 +136,8 @@ export default function App() {
 
   const [view, setView] = useState<AppView>('processos');
   const [cases, setCases] = useState<LegalCase[]>([]);
+  const [clients, setClients] = useState<ClientRecord[]>([]);
+  const [prefillClient, setPrefillClient] = useState<ClientRecord | null>(null);
   const [installments, setInstallments] = useState<Installment[]>([]);
   const [colleagues, setColleagues] = useState<Colleague[]>([]);
   const [caseNotes, setCaseNotes] = useState<CaseNote[]>([]);
@@ -201,6 +207,17 @@ export default function App() {
 
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       if (!active) return;
+      if (currentUser && !isAuthorizedEmail(currentUser.email)) {
+        clearDriveAccessToken();
+        setUser(null);
+        setInitialAuthError(
+          `Acesso restrito exclusivamente à conta ${AUTHORIZED_EMAIL}. A conta selecionada (${currentUser.email || 'desconhecida'}) não tem permissão.`,
+        );
+        void signOut(auth).catch(() => {});
+        firstAuthEvent = true;
+        markReadyIfDone();
+        return;
+      }
       setUser(currentUser);
       if (currentUser) {
         setInitialAuthError(null);
@@ -254,6 +271,8 @@ export default function App() {
     if (!authReady) return;
     if (!user) {
       setCases([]);
+      setClients([]);
+      setPrefillClient(null);
       setInstallments([]);
       setColleagues([]);
       setCaseNotes([]);
@@ -590,24 +609,27 @@ export default function App() {
   async function handleCreateClient(input: any) {
     if (!user) return;
     const created = await createClient(user.uid, input);
-    setClients((prev) => [...prev, created].sort((a,b)=> (a.name||'').localeCompare(b.name||'', 'pt-BR')));
-    setMessage('Cliente cadastrado com sucesso.');
-    window.setTimeout(() => setMessage(null), 2800);
+    setClients((prev) =>
+      [...prev, created].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR')),
+    );
+    showToast('Cliente cadastrado com sucesso.');
   }
 
   async function handleUpdateClient(clientId: string, input: any) {
     if (!user) return;
     await updateClient(clientId, user.uid, input);
-    setClients((prev) => prev.map((c) => c.id === clientId ? { ...c, ...input } : c).sort((a,b)=> (a.name||'').localeCompare(b.name||'', 'pt-BR')));
-    setMessage('Cliente atualizado com sucesso.');
-    window.setTimeout(() => setMessage(null), 2800);
+    setClients((prev) =>
+      prev
+        .map((c) => (c.id === clientId ? { ...c, ...input } : c))
+        .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR')),
+    );
+    showToast('Cliente atualizado com sucesso.');
   }
 
   async function handleDeleteClient(clientId: string) {
     await deleteClient(clientId);
     setClients((prev) => prev.filter((c) => c.id !== clientId));
-    setMessage('Cliente removido.');
-    window.setTimeout(() => setMessage(null), 2800);
+    showToast('Cliente removido.');
   }
 
   async function handleSaveLinkedTemplates(caseId: string, templateIds: string[]) {
@@ -808,7 +830,12 @@ export default function App() {
     const knownDocs = [...caseDocuments];
     const blockedMessages: string[] = [];
 
+    const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
     for (const file of files) {
+      if (file.size > MAX_IMPORT_BYTES) {
+        blockedMessages.push(`"${file.name}" excede o limite de 25 MB.`);
+        continue;
+      }
       let contentHash = '';
       try {
         contentHash = await computeFileSha256(file);
@@ -973,7 +1000,7 @@ export default function App() {
     setUploadingDriveDocIds((prev) => (prev.includes(docItem.id) ? prev : [...prev, docItem.id]));
     try {
       if (!getDriveAccessToken()) {
-        await authorizeGoogleDrive();
+        await authorizeGoogleDrive(AUTHORIZED_EMAIL);
       }
       const targetCase = docItem.caseId ? cases.find((c) => c.id === docItem.caseId) : undefined;
       const clientFolder = targetCase
@@ -990,7 +1017,7 @@ export default function App() {
         });
       } catch (innerErr) {
         if (innerErr instanceof Error && innerErr.message === 'DRIVE_AUTH_REQUIRED') {
-          await authorizeGoogleDrive();
+          await authorizeGoogleDrive(AUTHORIZED_EMAIL);
           uploaded = await uploadFileToDrive({
             blob,
             filename: docItem.fileName,
@@ -1161,7 +1188,7 @@ export default function App() {
           );
           return false;
         }
-        await authorizeGoogleDrive(user?.email ?? undefined);
+        await authorizeGoogleDrive(AUTHORIZED_EMAIL);
       }
       const clientFolder = { name: `Acervo Jurídico - ${area}`, cpf: '' };
       let uploaded;
@@ -1180,7 +1207,7 @@ export default function App() {
             );
             return false;
           }
-          await authorizeGoogleDrive(user?.email ?? undefined);
+          await authorizeGoogleDrive(AUTHORIZED_EMAIL);
           uploaded = await uploadFileToDrive({
             blob,
             filename: fileName,
@@ -1261,9 +1288,14 @@ export default function App() {
       formatLabel: string;
     }> = [];
 
+    const MAX_ACERVO_BYTES = 25 * 1024 * 1024;
     for (const file of files) {
       if (!isAcervoSupportedFile(file.name, file.type)) {
         showToast(`"${file.name}" ignorado — envie PDF, Word (.doc/.docx) ou Excel (.xls/.xlsx).`);
+        continue;
+      }
+      if (file.size > MAX_ACERVO_BYTES) {
+        blockedMessages.push(`"${file.name}" excede o limite de 25 MB.`);
         continue;
       }
 
@@ -1332,7 +1364,7 @@ export default function App() {
     let driveAuthorizedForBatch = Boolean(getDriveAccessToken());
     if (autoUploadToDrive && !driveAuthorizedForBatch) {
       try {
-        await authorizeGoogleDrive(user.email ?? undefined);
+        await authorizeGoogleDrive(AUTHORIZED_EMAIL);
         driveAuthorizedForBatch = true;
       } catch (err) {
         const code = getAuthErrorCode(err);
@@ -1433,7 +1465,7 @@ export default function App() {
     if (!blob && item.driveFileId) {
       try {
         if (!getDriveAccessToken()) {
-          await authorizeGoogleDrive(user?.email ?? undefined);
+          await authorizeGoogleDrive(AUTHORIZED_EMAIL);
         }
         blob = await downloadDriveFileBlob(item.driveFileId);
         await saveDocumentBlob(item.id, blob);
@@ -1460,7 +1492,7 @@ export default function App() {
     // Solicita autorização antes de qualquer leitura assíncrona para evitar bloqueio de pop-up
     if (!getDriveAccessToken()) {
       try {
-        await authorizeGoogleDrive(user?.email ?? undefined);
+        await authorizeGoogleDrive(AUTHORIZED_EMAIL);
       } catch (err) {
         const code = getAuthErrorCode(err);
         if (code === 'auth/popup-closed-by-user') {

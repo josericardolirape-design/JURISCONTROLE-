@@ -85,7 +85,7 @@ function isValidCep(value: string): boolean {
 }
 
 function sanitizeMaritalStatus(value: string): MaritalStatus | '' {
-  const allowed = ['Solteiro(a)','Casado(a)','Uni?o est?vel','Divorciado(a)','Separado(a)','Vi?vo(a)'];
+  const allowed = ['Solteiro(a)', 'Casado(a)', 'União estável', 'Divorciado(a)', 'Separado(a)', 'Viúvo(a)'];
   return allowed.includes(value) ? (value as MaritalStatus) : '';
 }
 
@@ -267,7 +267,7 @@ export async function fetchAllLegalData(uid: string): Promise<{
       .map((d) => ({ id: d.id, ...(d.data() as Omit<ClientRecord, 'id'>) }))
       .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'));
   } catch (error) {
-    // N?o derruba o carregamento do app se a cole??o clients ainda n?o estiver dispon?vel/publicada nas rules.
+    // Não derruba o carregamento do app se a coleção clients ainda não estiver disponível/publicada nas rules.
     console.warn('Clients load failed (fallback to empty list):', error);
     clients = [];
   }
@@ -308,13 +308,13 @@ export interface ClientInput {
 function buildClientPayload(uid: string, input: ClientInput) {
   const name = sanitizeString(input.name, SCHEMA_LIMITS.MAX_CLIENT_NAME);
   const cpf = sanitizeString(input.cpf, 14);
-  if (name.length < SCHEMA_LIMITS.MIN_CLIENT_NAME) throw new Error('Nome do cliente ? obrigat?rio.');
-  if (cpf && !SCHEMA_LIMITS.OPTIONAL_CPF_PATTERN.test(cpf)) throw new Error('CPF inv?lido.');
+  if (name.length < SCHEMA_LIMITS.MIN_CLIENT_NAME) throw new Error('Nome do cliente é obrigatório.');
+  if (cpf && !SCHEMA_LIMITS.OPTIONAL_CPF_PATTERN.test(cpf)) throw new Error('CPF inválido.');
   const cep = sanitizeCep(input.cep || '');
-  if (cep && !isValidCep(cep)) throw new Error('CEP inv?lido. Use 00000-000.');
+  if (cep && !isValidCep(cep)) throw new Error('CEP inválido. Use 00000-000.');
   const maritalStatus = sanitizeMaritalStatus(input.maritalStatus || '');
   const address = sanitizeString(input.address || '', SCHEMA_LIMITS.MAX_ADDRESS);
-  const { clientPhones, clientPhone } = sanitizePhones(input.phones, input.phone || '');
+  const { clientPhones, clientPhone } = sanitizeClientPhones(input.phones, input.phone || '');
   const notes = sanitizeString(input.notes || '', SCHEMA_LIMITS.MAX_NOTES);
   return {
     ownerId: uid,

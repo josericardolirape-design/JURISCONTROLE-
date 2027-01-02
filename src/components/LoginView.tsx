@@ -10,6 +10,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import {
+  AUTHORIZED_EMAIL,
   formatAuthErrorMessage,
   getAuthErrorCode,
   isEmbeddedBrowser,
@@ -132,7 +133,7 @@ export function LoginView({ initialError = null, onDismissInitialError }: LoginV
               Acessar escritório
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Entre com sua conta Google para sincronizar processos, parcelas e digitalizações com segurança.
+              Entre com a conta Google autorizada (<span className="font-medium text-slate-800">{AUTHORIZED_EMAIL}</span>) para sincronizar processos, parcelas e digitalizações.
             </p>
           </div>
 
@@ -224,7 +225,7 @@ export function LoginView({ initialError = null, onDismissInitialError }: LoginV
           <div className="pt-4 border-t border-slate-100 flex items-start gap-2.5 text-xs text-slate-500">
             <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
             <p>
-              Dados privados e isolados por conta autenticada. As digitalizações enviadas usam apenas o Google Drive autorizado por você.
+              Acesso exclusivo para <span className="font-medium text-slate-700">{AUTHORIZED_EMAIL}</span>. Dados e digitalizações ficam vinculados somente ao Google Drive dessa conta.
             </p>
           </div>
         </div>

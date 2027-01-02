@@ -21,7 +21,10 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'conceicaoneryadv@gmail.com';
     }
 
     function isOwner(ownerId) {
@@ -182,7 +185,7 @@ service cloud.firestore {
     }
 
     function isValidMaritalStatus(val) {
-      return val is string && val in ['', 'Solteiro(a)', 'Casado(a)', 'Uni?o est?vel', 'Divorciado(a)', 'Separado(a)', 'Vi?vo(a)'];
+      return val is string && val in ['', 'Solteiro(a)', 'Casado(a)', 'União estável', 'Divorciado(a)', 'Separado(a)', 'Viúvo(a)'];
     }
 
     function isValidClientRecord(data) {
